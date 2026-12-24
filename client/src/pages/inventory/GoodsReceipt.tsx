@@ -65,6 +65,7 @@ function ItemSearchInput({
 interface ReceiptLine {
   itemId: string;
   itemName: string;
+  itemCode: string;
   uomFactor: number;
   uomLabel: string;
   uomOptions: { factor: number; label: string }[];
@@ -83,7 +84,7 @@ const DEFAULT_UOMS = [
 ];
 
 function emptyLine(): ReceiptLine {
-  return { itemId: "", itemName: "", uomFactor: 1, uomLabel: "Pcs", uomOptions: [], quantity: 1, unitCost: 0, batchNo: "", expiryDate: "", mfgDate: "", isBatchManaged: true };
+  return { itemId: "", itemName: "", itemCode: "", uomFactor: 1, uomLabel: "Pcs", uomOptions: [], quantity: 1, unitCost: 0, batchNo: "", expiryDate: "", mfgDate: "", isBatchManaged: true };
 }
 
 export default function GoodsReceipt() {
@@ -123,7 +124,7 @@ export default function GoodsReceipt() {
     } else if (item.purchaseUom && item.purchaseUomQty && item.purchaseUomQty > 1) {
       opts.push({ factor: item.purchaseUomQty, label: item.purchaseUom.name });
     }
-    updateLine(i, { itemId: item.id, itemName: item.name, isBatchManaged: item.isBatchManaged, uomOptions: opts, uomFactor: 1, uomLabel: opts[0].label });
+    updateLine(i, { itemId: item.id, itemName: item.name, itemCode: item.code, isBatchManaged: item.isBatchManaged, uomOptions: opts, uomFactor: 1, uomLabel: opts[0].label });
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -219,10 +220,11 @@ export default function GoodsReceipt() {
                   <div className="col-span-4">
                     <ItemSearchInput
                       value={line.itemName}
-                      onChange={v => updateLine(i, { itemName: v, itemId: v ? line.itemId : "" })}
+                      onChange={v => updateLine(i, { itemName: v, itemId: v ? line.itemId : "", itemCode: v ? line.itemCode : "" })}
                       onItemSelect={item => handleItemSelect(i, item)}
                       placeholder="Search drug / item..."
                     />
+                    {line.itemCode && <div className="text-xs font-mono text-muted-foreground mt-0.5 pl-1 leading-tight">{line.itemCode}</div>}
                   </div>
 
                   {/* UoM selector */}

@@ -18,7 +18,7 @@ interface SearchItem {
 }
 
 interface POLine {
-  itemId: string; itemName: string;
+  itemId: string; itemName: string; itemCode: string;
   uomFactor: number; uomLabel: string; uomOptions: { factor: number; label: string }[];
   quantity: number; unitCost: number;
 }
@@ -30,7 +30,7 @@ const DEFAULT_UOMS = [
 ];
 
 function emptyLine(): POLine {
-  return { itemId: "", itemName: "", uomFactor: 1, uomLabel: "Pcs", uomOptions: [], quantity: 1, unitCost: 0 };
+  return { itemId: "", itemName: "", itemCode: "", uomFactor: 1, uomLabel: "Pcs", uomOptions: [], quantity: 1, unitCost: 0 };
 }
 
 function ItemSearchInput({ value, onChange, onItemSelect }: {
@@ -203,7 +203,7 @@ function POForm({ suppliers, branches, onClose, onSaved }: {
     } else if (item.purchaseUom && item.purchaseUomQty && item.purchaseUomQty > 1) {
       opts.push({ factor: item.purchaseUomQty, label: item.purchaseUom.name });
     }
-    updateLine(i, { itemId: item.id, itemName: item.name, uomOptions: opts, uomFactor: 1, uomLabel: opts[0].label });
+    updateLine(i, { itemId: item.id, itemName: item.name, itemCode: item.code, uomOptions: opts, uomFactor: 1, uomLabel: opts[0].label });
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -265,7 +265,8 @@ function POForm({ suppliers, branches, onClose, onSaved }: {
             {lines.map((line, i) => (
               <div key={i} className="grid grid-cols-12 gap-2 items-center">
                 <div className="col-span-5">
-                  <ItemSearchInput value={line.itemName} onChange={v => updateLine(i, { itemName: v, itemId: v ? line.itemId : "" })} onItemSelect={it => handleItemSelect(i, it)} />
+                  <ItemSearchInput value={line.itemName} onChange={v => updateLine(i, { itemName: v, itemId: v ? line.itemId : "", itemCode: v ? line.itemCode : "" })} onItemSelect={it => handleItemSelect(i, it)} />
+                  {line.itemCode && <div className="text-xs font-mono text-muted-foreground mt-0.5 pl-1 leading-tight">{line.itemCode}</div>}
                 </div>
                 <div className="col-span-2">
                   {(() => { const opts = line.uomOptions.length > 0 ? line.uomOptions : DEFAULT_UOMS; return (

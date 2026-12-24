@@ -56,12 +56,13 @@ function ItemSearchInput({
 }
 
 interface SILine {
-  itemId: string; itemName: string;
+  itemId: string; itemName: string; itemCode: string;
   quantity: number; unitCost: number; discount: number; taxRate: number;
+  batchNo: string; expiryDate: string; mfgDate: string;
 }
 
 function emptyLine(): SILine {
-  return { itemId: "", itemName: "", quantity: 1, unitCost: 0, discount: 0, taxRate: 16 };
+  return { itemId: "", itemName: "", itemCode: "", quantity: 1, unitCost: 0, discount: 0, taxRate: 16, batchNo: "", expiryDate: "", mfgDate: "" };
 }
 
 function lineAmount(l: SILine) {
@@ -100,8 +101,9 @@ function SIForm({ onClose, onCreated, initialPoId }: SIFormProps) {
     if (!poData) return;
     setSupplierId((poData as any).supplierId ?? "");
     setLines((poData as any).items?.map((it: any) => ({
-      itemId: it.itemId, itemName: it.item?.name ?? "",
+      itemId: it.itemId, itemName: it.item?.name ?? "", itemCode: it.item?.code ?? "",
       quantity: it.quantity, unitCost: it.unitCost, discount: 0, taxRate: 16,
+      batchNo: "", expiryDate: "", mfgDate: "",
     })) ?? [emptyLine()]);
   }, [poData]);
 
@@ -126,7 +128,7 @@ function SIForm({ onClose, onCreated, initialPoId }: SIFormProps) {
     mutation.mutate({
       supplierId, branchId, poId: poId || undefined,
       date: date || undefined, dueDate: dueDate || undefined, notes: notes || undefined,
-      items: lines.map(l => ({ itemId: l.itemId, quantity: l.quantity, unitCost: l.unitCost, discount: l.discount, taxRate: l.taxRate })),
+      items: lines.map(l => ({ itemId: l.itemId, quantity: l.quantity, unitCost: l.unitCost, discount: l.discount, taxRate: l.taxRate, batchNo: l.batchNo || undefined, expiryDate: l.expiryDate || undefined, mfgDate: l.mfgDate || undefined })),
     });
   }
 
@@ -186,9 +188,10 @@ function SIForm({ onClose, onCreated, initialPoId }: SIFormProps) {
                 <div className="col-span-4">
                   <ItemSearchInput
                     value={line.itemName}
-                    onChange={v => updateLine(i, { itemName: v, itemId: v ? line.itemId : "" })}
-                    onItemSelect={item => updateLine(i, { itemId: item.id, itemName: item.name })}
+                    onChange={v => updateLine(i, { itemName: v, itemId: v ? line.itemId : "", itemCode: v ? line.itemCode : "" })}
+                    onItemSelect={item => updateLine(i, { itemId: item.id, itemName: item.name, itemCode: item.code })}
                   />
+                  {line.itemCode && <div className="text-xs font-mono text-muted-foreground mt-0.5 pl-1 leading-tight">{line.itemCode}</div>}
                 </div>
                 <div className="col-span-2">
                   <Input type="number" min="0.01" step="0.01" placeholder="Qty"
@@ -216,6 +219,17 @@ function SIForm({ onClose, onCreated, initialPoId }: SIFormProps) {
                   )}
                 </div>
               </div>
+              {/* Batch details — shown when converting from an LPO */}
+              {!!poId && (
+                <div className="mt-1.5 pt-1.5 border-t border-dashed">
+                  <p className="text-xs font-medium text-muted-foreground mb-1">Batch Details</p>
+                  <div className="grid grid-cols-3 gap-2">
+                    <Input placeholder="Batch No. *" value={line.batchNo} onChange={e => updateLine(i, { batchNo: e.target.value })} />
+                    <Input type="date" title="Expiry Date" value={line.expiryDate} onChange={e => updateLine(i, { expiryDate: e.target.value })} />
+                    <Input type="date" title="Mfg. Date" value={line.mfgDate} onChange={e => updateLine(i, { mfgDate: e.target.value })} />
+                  </div>
+                </div>
+              )}
             </div>
           ))}
         </div>

@@ -58,6 +58,9 @@ const SIItemSchema = z.object({
   unitCost: z.number().min(0),
   discount: z.number().min(0).default(0),
   taxRate: z.number().min(0).default(0),
+  batchNo: z.string().optional(),
+  expiryDate: z.string().optional(),
+  mfgDate: z.string().optional(),
 });
 
 const SISchema = z.object({
@@ -79,7 +82,7 @@ function calcSITotals(items: { quantity: number; unitCost: number; discount: num
     const lineTax = lineAmt * (i.taxRate / 100);
     subTotal += lineAmt;
     taxAmount += lineTax;
-    return { ...i, taxAmount: lineTax, amount: lineAmt + lineTax };
+    return { ...i, taxAmount: lineTax, amount: lineAmt + lineTax, batchNo: i.batchNo, expiryDate: i.expiryDate, mfgDate: i.mfgDate };
   });
   return { lines, subTotal, taxAmount, total: subTotal + taxAmount };
 }
@@ -117,6 +120,9 @@ router.post("/", async (req, res) => {
           taxRate: l.taxRate,
           taxAmount: l.taxAmount,
           amount: l.amount,
+          batchNo: l.batchNo || null,
+          expiryDate: l.expiryDate ? new Date(l.expiryDate) : null,
+          mfgDate: l.mfgDate ? new Date(l.mfgDate) : null,
         })),
       },
     },
@@ -156,6 +162,9 @@ router.put("/:id", async (req, res) => {
           taxRate: l.taxRate,
           taxAmount: l.taxAmount,
           amount: l.amount,
+          batchNo: l.batchNo || null,
+          expiryDate: l.expiryDate ? new Date(l.expiryDate) : null,
+          mfgDate: l.mfgDate ? new Date(l.mfgDate) : null,
         })),
       },
     },

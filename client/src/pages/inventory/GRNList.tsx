@@ -59,7 +59,7 @@ function ItemSearchInput({
 }
 
 interface GRNLine {
-  itemId: string; itemName: string;
+  itemId: string; itemName: string; itemCode: string;
   uomFactor: number; uomLabel: string;
   uomOptions: { factor: number; label: string }[];
   quantity: number; unitCost: number;
@@ -74,7 +74,7 @@ const DEFAULT_UOMS = [
 ];
 
 function emptyLine(): GRNLine {
-  return { itemId: "", itemName: "", uomFactor: 1, uomLabel: "Pcs", uomOptions: [], quantity: 1, unitCost: 0, batchNo: "", expiryDate: "", mfgDate: "", isBatchManaged: true };
+  return { itemId: "", itemName: "", itemCode: "", uomFactor: 1, uomLabel: "Pcs", uomOptions: [], quantity: 1, unitCost: 0, batchNo: "", expiryDate: "", mfgDate: "", isBatchManaged: true };
 }
 
 interface GRNFormProps { onClose: () => void; onCreated: (id: string) => void; }
@@ -110,7 +110,7 @@ function GRNForm({ onClose, onCreated }: GRNFormProps) {
     } else if (item.purchaseUom && item.purchaseUomQty && item.purchaseUomQty > 1) {
       opts.push({ factor: item.purchaseUomQty, label: item.purchaseUom.name });
     }
-    updateLine(i, { itemId: item.id, itemName: item.name, isBatchManaged: item.isBatchManaged, uomOptions: opts, uomFactor: 1, uomLabel: opts[0].label });
+    updateLine(i, { itemId: item.id, itemName: item.name, itemCode: item.code, isBatchManaged: item.isBatchManaged, uomOptions: opts, uomFactor: 1, uomLabel: opts[0].label });
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -166,7 +166,8 @@ function GRNForm({ onClose, onCreated }: GRNFormProps) {
             <div key={i} className="border rounded-lg p-3 space-y-2">
               <div className="grid grid-cols-12 gap-2 items-center">
                 <div className="col-span-4">
-                  <ItemSearchInput value={line.itemName} onChange={v => updateLine(i, { itemName: v, itemId: v ? line.itemId : "" })} onItemSelect={item => handleItemSelect(i, item)} />
+                  <ItemSearchInput value={line.itemName} onChange={v => updateLine(i, { itemName: v, itemId: v ? line.itemId : "", itemCode: v ? line.itemCode : "" })} onItemSelect={item => handleItemSelect(i, item)} />
+                  {line.itemCode && <div className="text-xs font-mono text-muted-foreground mt-0.5 pl-1 leading-tight">{line.itemCode}</div>}
                 </div>
                 <div className="col-span-2">
                   {(() => { const opts = line.uomOptions.length > 0 ? line.uomOptions : DEFAULT_UOMS; return (

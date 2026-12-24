@@ -536,17 +536,20 @@ model SupplierInvoice {
 }
 
 model SupplierInvoiceItem {
-  id        String          @id @default(cuid())
-  invoiceId String
-  invoice   SupplierInvoice @relation(fields: [invoiceId], references: [id])
-  itemId    String
-  item      Item            @relation(fields: [itemId], references: [id])
-  quantity  Float
-  unitCost  Float
-  discount  Float           @default(0)
-  taxRate   Float           @default(0)
-  taxAmount Float           @default(0)
-  amount    Float
+  id         String          @id @default(cuid())
+  invoiceId  String
+  invoice    SupplierInvoice @relation(fields: [invoiceId], references: [id])
+  itemId     String
+  item       Item            @relation(fields: [itemId], references: [id])
+  quantity   Float
+  unitCost   Float
+  discount   Float           @default(0)
+  taxRate    Float           @default(0)
+  taxAmount  Float           @default(0)
+  amount     Float
+  batchNo    String?
+  expiryDate DateTime?
+  mfgDate    DateTime?
 }
 
 // ─── SALES / POS ─────────────────────────────────────────────────────────────
