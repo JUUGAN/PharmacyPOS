@@ -20,6 +20,7 @@ const InvoiceSchema = z.object({
   customerId: z.string().optional(),
   branchId: z.string(),
   date: z.string().optional(),
+  dueDate: z.string().optional(),
   prescriptionNo: z.string().optional(),
   doctorName: z.string().optional(),
   notes: z.string().optional(),
@@ -78,6 +79,68 @@ router.get("/", async (req, res) => {
   res.json({ data, total, page: parseInt(page), limit: parseInt(limit) });
 });
 
+// ─── Payments register ────────────────────────────────────────────────────────
+router.get("/payments", async (req, res) => {
+  const { dateFrom, dateTo, method, search, page = "1", limit = "100" } = req.query as Record<string, string>;
+  const skip = (parseInt(page) - 1) * parseInt(limit);
+  const where: any = {};
+  if (method) where.method = method;
+  if (dateFrom || dateTo) where.date = { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) };
+  if (search) where.OR = [{ paymentNo: { contains: search } }, { invoice: { invoiceNo: { contains: search } } }, { customer: { name: { contains: search } } }];
+  const [data, total] = await Promise.all([
+    prisma.payment.findMany({
+      where, skip, take: parseInt(limit), orderBy: { date: "desc" },
+      include: { invoice: { select: { invoiceNo: true, total: true } }, customer: { select: { name: true, code: true } } },
+    }),
+    prisma.payment.count({ where }),
+  ]);
+  res.json({ data, total });
+});
+
+// ─── Customer statement ───────────────────────────────────────────────────────
+router.get("/statement/:customerId", async (req, res) => {
+  const { dateFrom, dateTo } = req.query as Record<string, string>;
+  const where: any = { customerId: req.params.customerId, type: "INVOICE", status: { not: "VOID" } };
+  if (dateFrom || dateTo) where.date = { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) };
+  const [customer, invoices] = await Promise.all([
+    prisma.businessPartner.findUniqueOrThrow({ where: { id: req.params.customerId }, select: { id: true, name: true, code: true, phone: true, email: true } }),
+    prisma.invoice.findMany({ where, orderBy: { date: "asc" }, include: { payments: { select: { amount: true, method: true, date: true } } } }),
+  ]);
+  const now = new Date();
+  const rows = invoices.map(inv => {
+    const daysPastDue = inv.dueDate ? Math.floor((now.getTime() - inv.dueDate.getTime()) / 86400000) : null;
+    return { ...inv, daysPastDue };
+  });
+  const totalBalance = invoices.reduce((s, i) => s + i.balance, 0);
+  const aging = { current: 0, days30: 0, days60: 0, days90plus: 0 };
+  for (const r of rows) {
+    if (r.balance <= 0) continue;
+    const d = r.daysPastDue ?? 0;
+    if (d <= 0) aging.current += r.balance;
+    else if (d <= 30) aging.days30 += r.balance;
+    else if (d <= 60) aging.days60 += r.balance;
+    else aging.days90plus += r.balance;
+  }
+  res.json({ customer, invoices: rows, totalBalance, aging });
+});
+
+// ─── Daily report ─────────────────────────────────────────────────────────────
+router.get("/reports/daily", async (req, res) => {
+  const date = (req.query.date as string) ?? new Date().toISOString().slice(0, 10);
+  const [invoices, payments] = await Promise.all([
+    prisma.invoice.aggregate({
+      where: { status: "POSTED", date: { gte: new Date(date + "T00:00:00"), lte: new Date(date + "T23:59:59") } },
+      _sum: { total: true, paid: true }, _count: { id: true },
+    }),
+    prisma.payment.groupBy({
+      by: ["method"],
+      where: { date: { gte: new Date(date + "T00:00:00"), lte: new Date(date + "T23:59:59") } },
+      _sum: { amount: true },
+    }),
+  ]);
+  res.json({ date, invoices, paymentBreakdown: payments });
+});
+
 router.get("/:id", async (req, res) => {
   const invoice = await prisma.invoice.findUniqueOrThrow({
     where: { id: req.params.id },
@@ -134,6 +197,7 @@ router.post("/", async (req, res) => {
         branchId: data.branchId,
         userId,
         date: data.date ? new Date(data.date) : undefined,
+        dueDate: data.dueDate ? new Date(data.dueDate) : undefined,
         prescriptionNo: data.prescriptionNo,
         doctorName: data.doctorName,
         notes: data.notes,
@@ -231,6 +295,53 @@ router.post("/", async (req, res) => {
   res.status(201).json(invoice);
 });
 
+// ─── Record payment on existing invoice ──────────────────────────────────────
+router.post("/:id/payment", async (req, res) => {
+  const schema = z.object({
+    method: z.enum(PAY_METHODS),
+    amount: z.number().positive(),
+    mpesaRef: z.string().optional(),
+    chequeNo: z.string().optional(),
+    insuranceId: z.string().optional(),
+    claimNo: z.string().optional(),
+    memberNo: z.string().optional(),
+    notes: z.string().optional(),
+  });
+  const body = schema.parse(req.body);
+
+  const invoice = await prisma.invoice.findUniqueOrThrow({ where: { id: req.params.id } });
+  if (invoice.status === "VOID") { res.status(400).json({ error: "Cannot receive payment on a voided invoice" }); return; }
+  if (invoice.balance <= 0) { res.status(400).json({ error: "Invoice is already fully paid" }); return; }
+  if (body.amount > invoice.balance + 0.001) { res.status(400).json({ error: `Payment amount (${body.amount}) exceeds outstanding balance (${invoice.balance.toFixed(2)})` }); return; }
+
+  const payCount = await prisma.payment.count();
+  const payment = await prisma.payment.create({
+    data: {
+      paymentNo: `PAY-${String(payCount + 1).padStart(7, "0")}`,
+      invoiceId: invoice.id,
+      customerId: invoice.customerId ?? undefined,
+      method: body.method,
+      amount: body.amount,
+      mpesaRef: body.mpesaRef,
+      chequeNo: body.chequeNo,
+      insuranceId: body.insuranceId,
+      claimNo: body.claimNo,
+      memberNo: body.memberNo,
+      notes: body.notes,
+    },
+  });
+
+  const newPaid = invoice.paid + body.amount;
+  const newBalance = invoice.total - newPaid;
+  const paymentStatus = newBalance <= 0.001 ? "PAID" : "PARTIAL";
+  await prisma.invoice.update({
+    where: { id: invoice.id },
+    data: { paid: newPaid, balance: Math.max(0, newBalance), paymentStatus },
+  });
+
+  res.status(201).json({ payment, paymentStatus, paid: newPaid, balance: Math.max(0, newBalance) });
+});
+
 // ─── Void invoice ────────────────────────────────────────────────────────────
 router.post("/:id/void", async (req, res) => {
   const { reason } = z.object({ reason: z.string().optional() }).parse(req.body);
@@ -265,26 +376,6 @@ router.post("/:id/void", async (req, res) => {
     });
   });
   res.json({ success: true });
-});
-
-router.get("/reports/daily", async (req, res) => {
-  const date = (req.query.date as string) ?? new Date().toISOString().slice(0, 10);
-  const [invoices, payments] = await Promise.all([
-    prisma.invoice.aggregate({
-      where: {
-        status: "POSTED",
-        date: { gte: new Date(date + "T00:00:00"), lte: new Date(date + "T23:59:59") },
-      },
-      _sum: { total: true, paid: true },
-      _count: { id: true },
-    }),
-    prisma.payment.groupBy({
-      by: ["method"],
-      where: { date: { gte: new Date(date + "T00:00:00"), lte: new Date(date + "T23:59:59") } },
-      _sum: { amount: true },
-    }),
-  ]);
-  res.json({ date, invoices, paymentBreakdown: payments });
 });
 
 export default router;

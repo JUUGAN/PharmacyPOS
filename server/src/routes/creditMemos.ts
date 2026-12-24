@@ -59,7 +59,7 @@ router.get("/ar", async (req, res) => {
   if (search) where.OR = [{ invoiceNo: { contains: search } }, { customer: { name: { contains: search } } }];
   if (dateFrom || dateTo) where.date = { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) };
   const [data, total] = await Promise.all([
-    prisma.invoice.findMany({ where, skip, take: parseInt(limit), orderBy: { date: "desc" }, include: { customer: { select: { name: true } }, branch: { select: { name: true } }, baseInvoice: { select: { invoiceNo: true } } } }),
+    prisma.invoice.findMany({ where, skip, take: parseInt(limit), orderBy: { date: "desc" }, include: { customer: { select: { name: true } }, branch: { select: { name: true } }, baseInvoice: { select: { invoiceNo: true } }, items: { include: { item: { select: { name: true, code: true, uom: { select: { code: true } } } } } } } }),
     prisma.invoice.count({ where }),
   ]);
   res.json({ data, total });

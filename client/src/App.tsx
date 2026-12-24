@@ -23,7 +23,9 @@ import SupplierInvoices from "@/pages/purchasing/SupplierInvoices";
 import Quotations from "@/pages/sales/Quotations";
 import Invoices from "@/pages/sales/Invoices";
 import ARCreditMemos from "@/pages/sales/ARCreditMemos";
-import APCreditMemos from "@/pages/purchasing/APCreditMemos";
+import APCreditMemos from "@/pages/purchasing/APCreditMemos"
+import Payments from "@/pages/sales/Payments"
+import CustomerStatement from "@/pages/sales/CustomerStatement";
 import CashierPage from "@/pages/cashier/CashierPage";
 import DailySales from "@/pages/reports/DailySales";
 import SalesHistory from "@/pages/reports/SalesHistory";
@@ -74,6 +76,8 @@ export default function App() {
                     <Route path="sales/quotations" element={<Quotations />} />
                     <Route path="sales/invoices" element={<Invoices />} />
                     <Route path="sales/ar-credit-memos" element={<ARCreditMemos />} />
+                    <Route path="sales/payments" element={<Payments />} />
+                    <Route path="sales/customer-statement" element={<CustomerStatement />} />
                     <Route path="purchasing/ap-credit-memos" element={<APCreditMemos />} />
                     <Route path="cashier" element={<CashierPage />} />
                     <Route path="reports/daily" element={<DailySales />} />

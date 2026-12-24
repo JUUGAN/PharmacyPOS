@@ -43,6 +43,8 @@ const NAV: NavItem[] = [
       { label: "Quotations", href: "/sales/quotations" },
       { label: "Invoices",        href: "/sales/invoices" },
       { label: "A/R Credit Memos", href: "/sales/ar-credit-memos" },
+      { label: "Payments",         href: "/sales/payments" },
+      { label: "Customer Statement", href: "/sales/customer-statement" },
     ],
   },
   {
