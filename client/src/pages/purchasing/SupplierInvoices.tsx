@@ -147,7 +147,7 @@ function SIForm({ onClose, onCreated, initialPoId }: SIFormProps) {
         <Field label="From LPO (optional)">
           <Select value={poId} onChange={e => setPoId(e.target.value)}>
             <option value="">— None —</option>
-            {(poList as any[]).filter(p => ["SUBMITTED", "RECEIVED", "PARTIAL"].includes(p.status)).map((p: any) => (
+            {(poList as any[]).filter(p => ["DRAFT", "SUBMITTED", "RECEIVED", "PARTIAL"].includes(p.status)).map((p: any) => (
               <option key={p.id} value={p.id}>{p.poNo} · {p.supplier?.name}</option>
             ))}
           </Select>

@@ -24,6 +24,18 @@ router.get("/", async (req, res) => {
   res.json(invoices);
 });
 
+// Must come before /:id so Express doesn't swallow "from-po" as an id
+router.get("/from-po/:poId", async (req, res) => {
+  const po = await prisma.purchaseOrder.findUniqueOrThrow({
+    where: { id: req.params.poId },
+    include: {
+      supplier: true,
+      items: { include: { item: { include: { uom: true } } } },
+    },
+  });
+  res.json(po);
+});
+
 router.get("/:id", async (req, res) => {
   const invoice = await prisma.supplierInvoice.findUniqueOrThrow({
     where: { id: req.params.id },
@@ -71,18 +83,6 @@ function calcSITotals(items: { quantity: number; unitCost: number; discount: num
   });
   return { lines, subTotal, taxAmount, total: subTotal + taxAmount };
 }
-
-// If poId supplied, auto-import lines from that PO
-router.get("/from-po/:poId", async (req, res) => {
-  const po = await prisma.purchaseOrder.findUniqueOrThrow({
-    where: { id: req.params.poId },
-    include: {
-      supplier: true,
-      items: { include: { item: { include: { uom: true } } } },
-    },
-  });
-  res.json(po);
-});
 
 router.post("/", async (req, res) => {
   const data = SISchema.parse(req.body);
