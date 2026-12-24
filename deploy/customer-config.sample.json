@@ -1,0 +1,19 @@
+{
+  "pharmacy_name": "Acme Pharmacy",
+  "kra_pin": "A123456789Z",
+  "nhif_no": "NHIF-001234",
+  "phone": "+254700000000",
+  "address": "Tom Mboya Street, Nairobi",
+  "county": "Nairobi",
+  "currency": "KES",
+  "vat_rate": "16",
+  "mpesa_consumer_key": "",
+  "mpesa_consumer_secret": "",
+  "mpesa_shortcode": "",
+  "mpesa_passphrase": "",
+  "mpesa_callback_url": "",
+  "mpesa_tx_type": "CustomerBuyGoodsOnline",
+  "mpesa_sandbox": "true",
+  "kra_branch_id": "00",
+  "kra_sandbox": "true"
+}

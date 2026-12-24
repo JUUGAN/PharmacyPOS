@@ -1,0 +1,261 @@
+import { Router } from "express";
+import { z } from "zod";
+import prisma from "../lib/prisma";
+import { submitToTIMS } from "../services/etr.service";
+
+const router = Router();
+
+const PAY_METHODS = ["CASH", "MPESA", "INSURANCE", "CREDIT", "CHEQUE", "CARD"] as const;
+
+const InvoiceItemSchema = z.object({
+  itemId: z.string(),
+  quantity: z.number().positive(),
+  unitPrice: z.number().min(0),
+  discount: z.number().min(0).max(100).optional(),
+  taxRate: z.number().min(0).optional(),
+  batchNo: z.string().optional(),
+});
+
+const InvoiceSchema = z.object({
+  customerId: z.string().optional(),
+  branchId: z.string(),
+  date: z.string().optional(),
+  prescriptionNo: z.string().optional(),
+  doctorName: z.string().optional(),
+  notes: z.string().optional(),
+  invoiceDiscount: z.number().min(0).optional(),
+  items: z.array(InvoiceItemSchema).min(1),
+  payments: z.array(z.object({
+    method: z.enum(PAY_METHODS),
+    amount: z.number().positive(),
+    mpesaRef: z.string().optional(),
+    chequeNo: z.string().optional(),
+    insuranceId: z.string().optional(),
+    claimNo: z.string().optional(),
+    memberNo: z.string().optional(),
+  })).optional(),
+});
+
+function calcTotals(items: { quantity: number; unitPrice: number; discount?: number; taxRate?: number }[], invoiceDiscount = 0) {
+  let subTotal = 0, taxAmount = 0, discount = 0;
+  const lines = items.map(i => {
+    const gross = i.quantity * i.unitPrice;
+    const discAmt = gross * ((i.discount ?? 0) / 100);
+    const taxable = gross - discAmt;
+    const tax = taxable * ((i.taxRate ?? 0) / 100);
+    const lineTotal = taxable + tax;
+    subTotal += gross;
+    discount += discAmt;
+    taxAmount += tax;
+    return { ...i, taxAmount: tax, lineTotal, discountAmt: discAmt };
+  });
+  const total = subTotal - discount + taxAmount - invoiceDiscount;
+  return { lines, subTotal, discount, taxAmount, total: Math.max(0, total), invoiceDiscount };
+}
+
+router.get("/", async (req, res) => {
+  const { branchId, date, status, search, page = "1", limit = "50" } = req.query as Record<string, string>;
+  const skip = (parseInt(page) - 1) * parseInt(limit);
+  const where = {
+    ...(branchId ? { branchId } : {}),
+    ...(status ? { status } : {}),
+    ...(date ? { date: { gte: new Date(date + "T00:00:00"), lte: new Date(date + "T23:59:59") } } : {}),
+    ...(search ? { OR: [{ invoiceNo: { contains: search } }, { customer: { name: { contains: search } } }] } : {}),
+  };
+  const [data, total] = await Promise.all([
+    prisma.invoice.findMany({
+      where,
+      skip,
+      take: parseInt(limit),
+      orderBy: { date: "desc" },
+      include: { customer: { select: { name: true, code: true } }, branch: { select: { name: true } } },
+    }),
+    prisma.invoice.count({ where }),
+  ]);
+  res.json({ data, total, page: parseInt(page), limit: parseInt(limit) });
+});
+
+router.get("/:id", async (req, res) => {
+  const invoice = await prisma.invoice.findUniqueOrThrow({
+    where: { id: req.params.id },
+    include: {
+      customer: true,
+      branch: true,
+      items: { include: { item: { include: { uom: true } } } },
+      payments: true,
+    },
+  });
+  res.json(invoice);
+});
+
+router.post("/", async (req, res) => {
+  const data = InvoiceSchema.parse(req.body);
+  const userId = (req as any).user?.userId;
+  const { lines, subTotal, discount, taxAmount, total, invoiceDiscount } = calcTotals(data.items, data.invoiceDiscount ?? 0);
+  const count = await prisma.invoice.count();
+  const invoiceNo = `INV-${String(count + 1).padStart(7, "0")}`;
+  const paid = (data.payments ?? []).reduce((s, p) => s + p.amount, 0);
+  const paymentStatus = paid >= total ? "PAID" : paid > 0 ? "PARTIAL" : "UNPAID";
+
+  const invoice = await prisma.$transaction(async (tx) => {
+    const inv = await tx.invoice.create({
+      data: {
+        invoiceNo,
+        customerId: data.customerId,
+        branchId: data.branchId,
+        userId,
+        date: data.date ? new Date(data.date) : undefined,
+        prescriptionNo: data.prescriptionNo,
+        doctorName: data.doctorName,
+        notes: data.notes,
+        status: "POSTED",
+        paymentStatus,
+        subTotal,
+        discount,
+        invoiceDiscount,
+        taxAmount,
+        total,
+        paid,
+        balance: total - paid,
+        items: {
+          create: lines.map(l => ({
+            itemId: l.itemId,
+            quantity: l.quantity,
+            unitPrice: l.unitPrice,
+            discount: l.discount ?? 0,
+            taxRate: l.taxRate ?? 0,
+            taxAmount: l.taxAmount,
+            lineTotal: l.lineTotal,
+            batchNo: l.batchNo,
+          })),
+        },
+      },
+    });
+    if (data.payments?.length) {
+      const payCount = await tx.payment.count();
+      await tx.payment.createMany({
+        data: data.payments.map((p, i) => ({
+          paymentNo: `PAY-${String(payCount + i + 1).padStart(7, "0")}`,
+          invoiceId: inv.id,
+          customerId: data.customerId,
+          method: p.method,
+          amount: p.amount,
+          mpesaRef: p.mpesaRef,
+          chequeNo: p.chequeNo,
+          insuranceId: p.insuranceId,
+          claimNo: p.claimNo,
+          memberNo: (p as any).memberNo,
+        })),
+      });
+    }
+    // Deduct stock FIFO by expiry
+    for (const line of lines) {
+      const itemMeta = await tx.item.findUnique({ where: { id: line.itemId }, select: { isInventoryItem: true, name: true } });
+      if (itemMeta?.isInventoryItem !== false) {
+        // Guard against negative stock
+        const stock = await tx.stockBatch.aggregate({ where: { itemId: line.itemId }, _sum: { quantity: true } });
+        const available = stock._sum.quantity ?? 0;
+        if (available < line.quantity) {
+          throw new Error(`Insufficient stock for "${itemMeta?.name ?? line.itemId}". Available: ${available}, required: ${line.quantity}`);
+        }
+      }
+      let remaining = line.quantity;
+      const batches = await tx.stockBatch.findMany({
+        where: { itemId: line.itemId, quantity: { gt: 0 } },
+        orderBy: { expiryDate: "asc" },
+      });
+      for (const batch of batches) {
+        if (remaining <= 0) break;
+        const take = Math.min(batch.quantity, remaining);
+        await tx.stockBatch.update({ where: { id: batch.id }, data: { quantity: batch.quantity - take } });
+        remaining -= take;
+      }
+      const wh = await tx.warehouse.findFirst({ where: { branchId: data.branchId, isDefault: true } });
+      if (wh) {
+        await tx.stockMovement.create({
+          data: { type: "SALE", itemId: line.itemId, warehouseId: wh.id, quantity: -line.quantity, reference: invoiceNo, userId: req.user?.id },
+        });
+      }
+    }
+    return inv;
+  });
+
+  // Fire-and-forget ETR/TIMS submission
+  setImmediate(async () => {
+    try {
+      const full = await prisma.invoice.findUnique({ where: { id: invoice.id }, include: { items: { include: { item: true } } } });
+      if (!full) return;
+      await prisma.etrSubmission.create({ data: { invoiceId: invoice.id, status: "PENDING" } });
+      const result = await submitToTIMS(full as any);
+      if (result) {
+        await prisma.etrSubmission.update({ where: { invoiceId: invoice.id }, data: { status: "SUCCESS", controlNo: result.controlNo, qrCode: result.qrCode } });
+      }
+    } catch (err: any) {
+      await prisma.etrSubmission.upsert({
+        where: { invoiceId: invoice.id },
+        create: { invoiceId: invoice.id, status: "FAILED", errorMsg: err.message },
+        update: { status: "FAILED", errorMsg: err.message },
+      });
+    }
+  });
+
+  res.status(201).json(invoice);
+});
+
+// ─── Void invoice ────────────────────────────────────────────────────────────
+router.post("/:id/void", async (req, res) => {
+  const { reason } = z.object({ reason: z.string().optional() }).parse(req.body);
+  const userId = (req as any).user?.userId;
+
+  const invoice = await prisma.invoice.findUniqueOrThrow({
+    where: { id: req.params.id },
+    include: { items: true },
+  });
+
+  if (invoice.status === "VOID") { res.status(400).json({ error: "Invoice already voided" }); return; }
+
+  await prisma.$transaction(async (tx) => {
+    const wh = await tx.warehouse.findFirst({ where: { branchId: invoice.branchId, isDefault: true } });
+    if (wh) {
+      for (const line of invoice.items) {
+        // Return stock to a "VOID-RET" batch so it re-enters stock
+        const existing = await tx.stockBatch.findFirst({ where: { itemId: line.itemId, warehouseId: wh.id, batchNo: "VOID-RET" } });
+        if (existing) {
+          await tx.stockBatch.update({ where: { id: existing.id }, data: { quantity: { increment: line.quantity } } });
+        } else {
+          await tx.stockBatch.create({ data: { batchNo: "VOID-RET", itemId: line.itemId, warehouseId: wh.id, quantity: line.quantity, costPrice: 0 } });
+        }
+        await tx.stockMovement.create({
+          data: { type: "VOID", itemId: line.itemId, warehouseId: wh.id, quantity: line.quantity, reference: invoice.invoiceNo, notes: `Void: ${reason ?? ""}`, userId },
+        });
+      }
+    }
+    await tx.invoice.update({
+      where: { id: req.params.id },
+      data: { status: "VOID", notes: (invoice.notes ? invoice.notes + " | " : "") + `VOID: ${reason ?? "no reason"}` },
+    });
+  });
+  res.json({ success: true });
+});
+
+router.get("/reports/daily", async (req, res) => {
+  const date = (req.query.date as string) ?? new Date().toISOString().slice(0, 10);
+  const [invoices, payments] = await Promise.all([
+    prisma.invoice.aggregate({
+      where: {
+        status: "POSTED",
+        date: { gte: new Date(date + "T00:00:00"), lte: new Date(date + "T23:59:59") },
+      },
+      _sum: { total: true, paid: true },
+      _count: { id: true },
+    }),
+    prisma.payment.groupBy({
+      by: ["method"],
+      where: { date: { gte: new Date(date + "T00:00:00"), lte: new Date(date + "T23:59:59") } },
+      _sum: { amount: true },
+    }),
+  ]);
+  res.json({ date, invoices, paymentBreakdown: payments });
+});
+
+export default router;

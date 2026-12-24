@@ -1,0 +1,61 @@
+import { Router } from "express";
+import { authenticate } from "../middleware/authenticate";
+import auth from "./auth";
+import settings from "./settings";
+import branches from "./branches";
+import businessPartners from "./businessPartners";
+import items from "./items";
+import accounts from "./accounts";
+import inventory from "./inventory";
+import sales from "./sales";
+import purchaseOrders from "./purchaseOrders";
+import stockAdjustments from "./stockAdjustments";
+import quotations from "./quotations";
+import cashier from "./cashier";
+import mpesa from "./mpesa";
+import etr from "./etr";
+import supplierInvoices from "./supplierInvoices";
+import prisma from "../lib/prisma";
+
+const router = Router();
+
+// Public routes (no auth)
+router.use("/auth", auth);
+router.use("/settings", settings);
+router.get("/health", (_req, res) => res.json({ status: "ok", timestamp: new Date() }));
+
+// Safaricom callback — must be reachable without auth
+router.post("/mpesa/callback", async (req, res) => {
+  const body = req.body?.Body?.stkCallback;
+  if (!body) { res.json({ ResultCode: 0, ResultDesc: "Accepted" }); return; }
+  const { CheckoutRequestID, ResultCode, ResultDesc, CallbackMetadata } = body;
+  const data: any = { resultCode: ResultCode, resultDesc: ResultDesc };
+  if (ResultCode === 0 && CallbackMetadata?.Item) {
+    const mpesaRef = CallbackMetadata.Item.find((i: any) => i.Name === "MpesaReceiptNumber")?.Value;
+    if (mpesaRef) data.mpesaRef = mpesaRef;
+    data.status = "SUCCESS";
+  } else {
+    data.status = "FAILED";
+  }
+  await prisma.mpesaTransaction.updateMany({ where: { checkoutRequestId: CheckoutRequestID }, data });
+  res.json({ ResultCode: 0, ResultDesc: "Accepted" });
+});
+
+// All routes below require JWT
+router.use(authenticate);
+
+router.use("/branches", branches);
+router.use("/business-partners", businessPartners);
+router.use("/items", items);
+router.use("/accounts", accounts);
+router.use("/inventory", inventory);
+router.use("/sales", sales);
+router.use("/purchase-orders", purchaseOrders);
+router.use("/stock-adjustments", stockAdjustments);
+router.use("/quotations", quotations);
+router.use("/cashier", cashier);
+router.use("/mpesa", mpesa);
+router.use("/etr", etr);
+router.use("/supplier-invoices", supplierInvoices);
+
+export default router;

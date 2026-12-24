@@ -1,0 +1,143 @@
+import { Router } from "express";
+import { z } from "zod";
+import prisma from "../lib/prisma";
+
+const router = Router();
+
+const EntrySchema = z.object({
+  type: z.enum(["PAYMENT_IN", "PAYMENT_OUT", "EXPENSE", "FLOAT"]),
+  method: z.enum(["CASH", "MPESA", "CARD", "BANK"]).default("CASH"),
+  amount: z.number().positive(),
+  reference: z.string().optional(),
+  description: z.string().optional(),
+});
+
+// Get current open shift for a branch
+router.get("/shifts/current", async (req, res) => {
+  const { branchId } = req.query as Record<string, string>;
+  const shift = await prisma.cashierShift.findFirst({
+    where: { status: "OPEN", ...(branchId ? { branchId } : {}) },
+    include: { branch: { select: { name: true } }, entries: { orderBy: { createdAt: "desc" } } },
+    orderBy: { openedAt: "desc" },
+  });
+  res.json(shift);
+});
+
+// List shifts
+router.get("/shifts", async (req, res) => {
+  const { branchId, page = "1", limit = "30" } = req.query as Record<string, string>;
+  const skip = (parseInt(page) - 1) * parseInt(limit);
+  const [data, total] = await Promise.all([
+    prisma.cashierShift.findMany({
+      where: branchId ? { branchId } : {},
+      skip, take: parseInt(limit),
+      orderBy: { openedAt: "desc" },
+      include: { branch: { select: { name: true } }, _count: { select: { entries: true } } },
+    }),
+    prisma.cashierShift.count({ where: branchId ? { branchId } : {} }),
+  ]);
+  res.json({ data, total });
+});
+
+// Open shift
+router.post("/shifts/open", async (req, res) => {
+  const data = z.object({ branchId: z.string(), openingBalance: z.number().min(0).default(0), notes: z.string().optional() }).parse(req.body);
+  const userId = (req as any).user?.userId;
+
+  // Ensure no other open shift for this branch
+  const existing = await prisma.cashierShift.findFirst({ where: { branchId: data.branchId, status: "OPEN" } });
+  if (existing) { res.status(400).json({ error: "A shift is already open for this branch" }); return; }
+
+  const shift = await prisma.cashierShift.create({
+    data: { ...data, openedById: userId, status: "OPEN" },
+    include: { branch: { select: { name: true } } },
+  });
+  res.status(201).json(shift);
+});
+
+// Close shift
+router.put("/shifts/:id/close", async (req, res) => {
+  const { closingBalance, notes } = z.object({ closingBalance: z.number().min(0), notes: z.string().optional() }).parse(req.body);
+  const userId = (req as any).user?.userId;
+  const shift = await prisma.cashierShift.update({
+    where: { id: req.params.id },
+    data: { status: "CLOSED", closingBalance, closedAt: new Date(), closedById: userId, ...(notes ? { notes } : {}) },
+  });
+  res.json(shift);
+});
+
+// Add entry to shift
+router.post("/shifts/:id/entries", async (req, res) => {
+  const data = EntrySchema.parse(req.body);
+  const shift = await prisma.cashierShift.findUniqueOrThrow({ where: { id: req.params.id } });
+  if (shift.status !== "OPEN") { res.status(400).json({ error: "Shift is closed" }); return; }
+  const entry = await prisma.cashierEntry.create({ data: { ...data, shiftId: req.params.id } });
+  res.status(201).json(entry);
+});
+
+// Delete entry
+router.delete("/entries/:id", async (req, res) => {
+  await prisma.cashierEntry.delete({ where: { id: req.params.id } });
+  res.json({ success: true });
+});
+
+// Get open invoices (POSTED + UNPAID/PARTIAL) for cashier
+router.get("/open-invoices", async (_req, res) => {
+  const invoices = await prisma.invoice.findMany({
+    where: { status: "POSTED", paymentStatus: { in: ["UNPAID", "PARTIAL"] } },
+    orderBy: { date: "asc" },
+    include: {
+      customer: { select: { name: true, code: true } },
+      branch: { select: { name: true } },
+      user: { select: { name: true, username: true } },
+    },
+  });
+  res.json(invoices);
+});
+
+// Collect payment on a posted invoice (admin only enforced on client)
+router.post("/invoices/:id/collect", async (req, res) => {
+  const data = z.object({
+    method: z.enum(["CASH", "MPESA", "CARD", "BANK", "INSURANCE", "CREDIT", "CHEQUE"]),
+    amount: z.number().positive(),
+    reference: z.string().optional(),
+  }).parse(req.body);
+
+  const invoice = await prisma.invoice.findUniqueOrThrow({ where: { id: req.params.id } });
+  const newPaid = invoice.paid + data.amount;
+  const newBalance = invoice.total - newPaid;
+  const paymentStatus = newPaid >= invoice.total ? "PAID" : newPaid > 0 ? "PARTIAL" : "UNPAID";
+
+  const result = await prisma.$transaction(async tx => {
+    const payCount = await tx.payment.count();
+    await tx.payment.create({
+      data: {
+        paymentNo: `PAY-${String(payCount + 1).padStart(7, "0")}`,
+        invoiceId: invoice.id,
+        customerId: invoice.customerId,
+        method: data.method,
+        amount: data.amount,
+        mpesaRef: data.reference,
+      },
+    });
+    return tx.invoice.update({
+      where: { id: invoice.id },
+      data: { paid: newPaid, balance: newBalance, paymentStatus },
+    });
+  });
+  res.json(result);
+});
+
+// Summary for a shift (totals by type)
+router.get("/shifts/:id/summary", async (req, res) => {
+  const entries = await prisma.cashierEntry.findMany({ where: { shiftId: req.params.id } });
+  const shift = await prisma.cashierShift.findUniqueOrThrow({ where: { id: req.params.id } });
+  const payIn = entries.filter(e => e.type === "PAYMENT_IN").reduce((s, e) => s + e.amount, 0);
+  const payOut = entries.filter(e => e.type === "PAYMENT_OUT").reduce((s, e) => s + e.amount, 0);
+  const expenses = entries.filter(e => e.type === "EXPENSE").reduce((s, e) => s + e.amount, 0);
+  const floatAmt = entries.filter(e => e.type === "FLOAT").reduce((s, e) => s + e.amount, 0);
+  const net = shift.openingBalance + payIn - payOut - expenses + floatAmt;
+  res.json({ payIn, payOut, expenses, floatAmt, net, openingBalance: shift.openingBalance, entries });
+});
+
+export default router;

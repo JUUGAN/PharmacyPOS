@@ -1,0 +1,186 @@
+import { Router } from "express";
+import { z } from "zod";
+import prisma from "../lib/prisma";
+
+const router = Router();
+
+router.get("/", async (req, res) => {
+  const { supplierId, status } = req.query as Record<string, string>;
+  const invoices = await prisma.supplierInvoice.findMany({
+    where: {
+      ...(supplierId ? { supplierId } : {}),
+      ...(status ? { status } : {}),
+    },
+    include: {
+      supplier: true,
+      branch: true,
+      createdBy: { select: { id: true, name: true } },
+      postedBy: { select: { id: true, name: true } },
+      _count: { select: { items: true } },
+    },
+    orderBy: { date: "desc" },
+    take: 100,
+  });
+  res.json(invoices);
+});
+
+router.get("/:id", async (req, res) => {
+  const invoice = await prisma.supplierInvoice.findUniqueOrThrow({
+    where: { id: req.params.id },
+    include: {
+      supplier: true,
+      branch: true,
+      grn: true,
+      po: true,
+      createdBy: { select: { id: true, name: true } },
+      postedBy: { select: { id: true, name: true } },
+      items: { include: { item: { include: { uom: true } } } },
+    },
+  });
+  res.json(invoice);
+});
+
+const SIItemSchema = z.object({
+  itemId: z.string(),
+  quantity: z.number().positive(),
+  unitCost: z.number().min(0),
+  discount: z.number().min(0).default(0),
+  taxRate: z.number().min(0).default(0),
+});
+
+const SISchema = z.object({
+  supplierId: z.string(),
+  branchId: z.string(),
+  poId: z.string().optional(),
+  grnId: z.string().optional(),
+  date: z.string().optional(),
+  dueDate: z.string().optional(),
+  notes: z.string().optional(),
+  items: z.array(SIItemSchema).min(1),
+});
+
+function calcSITotals(items: { quantity: number; unitCost: number; discount: number; taxRate: number }[]) {
+  let subTotal = 0;
+  let taxAmount = 0;
+  const lines = items.map(i => {
+    const lineAmt = i.quantity * i.unitCost * (1 - i.discount / 100);
+    const lineTax = lineAmt * (i.taxRate / 100);
+    subTotal += lineAmt;
+    taxAmount += lineTax;
+    return { ...i, taxAmount: lineTax, amount: lineAmt + lineTax };
+  });
+  return { lines, subTotal, taxAmount, total: subTotal + taxAmount };
+}
+
+// If poId supplied, auto-import lines from that PO
+router.get("/from-po/:poId", async (req, res) => {
+  const po = await prisma.purchaseOrder.findUniqueOrThrow({
+    where: { id: req.params.poId },
+    include: {
+      supplier: true,
+      items: { include: { item: { include: { uom: true } } } },
+    },
+  });
+  res.json(po);
+});
+
+router.post("/", async (req, res) => {
+  const data = SISchema.parse(req.body);
+  const userId = req.user?.userId;
+
+  const count = await prisma.supplierInvoice.count();
+  const invoiceNo = `SINV-${String(count + 1).padStart(6, "0")}`;
+
+  const { lines, subTotal, taxAmount, total } = calcSITotals(data.items);
+
+  const invoice = await prisma.supplierInvoice.create({
+    data: {
+      invoiceNo,
+      supplierId: data.supplierId,
+      branchId: data.branchId,
+      poId: data.poId,
+      grnId: data.grnId,
+      createdById: userId,
+      date: data.date ? new Date(data.date) : undefined,
+      dueDate: data.dueDate ? new Date(data.dueDate) : undefined,
+      notes: data.notes,
+      subTotal,
+      taxAmount,
+      total,
+      balance: total,
+      items: {
+        create: lines.map(l => ({
+          itemId: l.itemId,
+          quantity: l.quantity,
+          unitCost: l.unitCost,
+          discount: l.discount,
+          taxRate: l.taxRate,
+          taxAmount: l.taxAmount,
+          amount: l.amount,
+        })),
+      },
+    },
+    include: { items: true },
+  });
+  res.status(201).json(invoice);
+});
+
+router.put("/:id", async (req, res) => {
+  const existing = await prisma.supplierInvoice.findUniqueOrThrow({ where: { id: req.params.id } });
+  if (existing.status === "POSTED") return res.status(400).json({ error: "Cannot edit a posted invoice" });
+
+  const data = SISchema.parse(req.body);
+  const { lines, subTotal, taxAmount, total } = calcSITotals(data.items);
+
+  await prisma.supplierInvoiceItem.deleteMany({ where: { invoiceId: req.params.id } });
+  const invoice = await prisma.supplierInvoice.update({
+    where: { id: req.params.id },
+    data: {
+      supplierId: data.supplierId,
+      branchId: data.branchId,
+      poId: data.poId,
+      grnId: data.grnId,
+      date: data.date ? new Date(data.date) : undefined,
+      dueDate: data.dueDate ? new Date(data.dueDate) : undefined,
+      notes: data.notes,
+      subTotal,
+      taxAmount,
+      total,
+      balance: total - existing.paid,
+      items: {
+        create: lines.map(l => ({
+          itemId: l.itemId,
+          quantity: l.quantity,
+          unitCost: l.unitCost,
+          discount: l.discount,
+          taxRate: l.taxRate,
+          taxAmount: l.taxAmount,
+          amount: l.amount,
+        })),
+      },
+    },
+    include: { items: true },
+  });
+  res.json(invoice);
+});
+
+router.post("/:id/post", async (req, res) => {
+  const userId = req.user?.userId;
+  const invoice = await prisma.supplierInvoice.findUniqueOrThrow({ where: { id: req.params.id } });
+  if (invoice.status === "POSTED") return res.status(400).json({ error: "Already posted" });
+
+  await prisma.supplierInvoice.update({
+    where: { id: req.params.id },
+    data: { status: "POSTED", postedById: userId },
+  });
+  res.json({ success: true });
+});
+
+router.post("/:id/cancel", async (req, res) => {
+  const invoice = await prisma.supplierInvoice.findUniqueOrThrow({ where: { id: req.params.id } });
+  if (invoice.status === "POSTED") return res.status(400).json({ error: "Cannot cancel a posted invoice" });
+  await prisma.supplierInvoice.update({ where: { id: req.params.id }, data: { status: "CANCELLED" } });
+  res.json({ success: true });
+});
+
+export default router;

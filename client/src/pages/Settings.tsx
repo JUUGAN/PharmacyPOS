@@ -1,0 +1,173 @@
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useForm } from "react-hook-form";
+import { Card, CardContent, CardHeader, CardTitle, Button, Input, Field, useToast } from "@/components/ui";
+import api from "@/lib/api";
+import { useAuthStore } from "@/stores/authStore";
+import { hasPermission } from "@/lib/permissions";
+import UsersSettings from "./settings/Users";
+import { Building2, Smartphone, Receipt, Users, Info } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+const TABS = [
+  { id: "pharmacy", label: "Pharmacy Info", icon: Building2 },
+  { id: "mpesa",    label: "M-Pesa",         icon: Smartphone },
+  { id: "kra",      label: "KRA / ETR",       icon: Receipt },
+  { id: "users",    label: "Users",           icon: Users },
+  { id: "system",   label: "System",          icon: Info },
+];
+
+function SettingsSection({ keys, title, fields, onSave }: {
+  keys: string[];
+  title: string;
+  fields: Array<{ key: string; label: string; placeholder?: string; type?: string; hint?: string }>;
+  onSave: (vals: Record<string, string>) => Promise<void>;
+}) {
+  const { toast } = useToast();
+  const { data: settings = [] } = useQuery<{ key: string; value: string }[]>({
+    queryKey: ["settings"], queryFn: () => api.get("/settings").then(r => r.data).catch(() => []),
+  });
+  const getVal = (key: string) => settings.find(s => s.key === key)?.value ?? "";
+
+  const { register, handleSubmit, formState: { isSubmitting } } = useForm({
+    values: Object.fromEntries(keys.map(k => [k, getVal(k)])),
+  });
+
+  const onSubmit = async (data: any) => {
+    try { await onSave(data); toast({ title: `${title} saved` }); }
+    catch (e: any) { toast({ title: e.message, variant: "destructive" }); }
+  };
+
+  return (
+    <Card>
+      <CardHeader><CardTitle className="text-sm">{title}</CardTitle></CardHeader>
+      <CardContent>
+        <form onSubmit={handleSubmit(onSubmit)} className="space-y-3">
+          {fields.map(f => (
+            <Field key={f.key} label={f.label} hint={f.hint}>
+              <Input type={f.type ?? "text"} placeholder={f.placeholder} {...register(f.key)} />
+            </Field>
+          ))}
+          <Button type="submit" loading={isSubmitting}>Save {title}</Button>
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
+
+function SystemConfigLock() {
+  return (
+    <div className="rounded-lg border border-red-200 bg-red-50 p-5 text-sm text-red-700">
+      <p className="font-semibold mb-1">Access Restricted</p>
+      <p>This configuration section requires Super Admin access. Contact your system administrator.</p>
+    </div>
+  );
+}
+
+export default function Settings() {
+  const qc = useQueryClient();
+  const user = useAuthStore(s => s.user);
+  const [tab, setTab] = useState("pharmacy");
+  const canSystemConfig = hasPermission(user?.role, "canSystemConfig");
+
+  async function saveSettings(data: Record<string, string>) {
+    for (const [key, value] of Object.entries(data)) {
+      if (value !== undefined && value !== null) {
+        await api.put("/settings", { key, value: String(value) }).catch(() =>
+          api.post("/settings", { key, value: String(value) })
+        );
+      }
+    }
+    qc.invalidateQueries({ queryKey: ["settings"] });
+  }
+
+  return (
+    <div className="max-w-3xl space-y-4">
+      {/* Tab bar */}
+      <div className="flex gap-1 border-b">
+        {TABS.map(t => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id)}
+            className={cn(
+              "flex items-center gap-1.5 px-3 py-2 text-sm border-b-2 -mb-px transition-colors",
+              tab === t.id
+                ? "border-primary text-primary font-medium"
+                : "border-transparent text-gray-500 hover:text-gray-800 hover:border-gray-300"
+            )}
+          >
+            <t.icon className="h-3.5 w-3.5" />
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "pharmacy" && (
+        <SettingsSection
+          title="Pharmacy Information"
+          keys={["pharmacy_name", "kra_pin", "nhif_no", "phone", "address", "county"]}
+          fields={[
+            { key: "pharmacy_name", label: "Pharmacy Name", placeholder: "My Pharmacy" },
+            { key: "kra_pin", label: "KRA PIN", placeholder: "A123456789Z" },
+            { key: "nhif_no", label: "NHIF Contract No." },
+            { key: "phone", label: "Phone", placeholder: "+254..." },
+            { key: "address", label: "Address" },
+            { key: "county", label: "County" },
+          ]}
+          onSave={saveSettings}
+        />
+      )}
+
+      {tab === "mpesa" && (
+        canSystemConfig ? (
+          <SettingsSection
+            title="M-Pesa (Daraja API)"
+            keys={["mpesa_consumer_key", "mpesa_consumer_secret", "mpesa_shortcode", "mpesa_passphrase", "mpesa_callback_url", "mpesa_tx_type", "mpesa_sandbox"]}
+            fields={[
+              { key: "mpesa_consumer_key", label: "Consumer Key", placeholder: "From Safaricom Developer Portal" },
+              { key: "mpesa_consumer_secret", label: "Consumer Secret", type: "password" },
+              { key: "mpesa_shortcode", label: "Business Shortcode / Till No.", placeholder: "174379 (sandbox)" },
+              { key: "mpesa_passphrase", label: "Passphrase / Lipa Na M-Pesa Passkey", type: "password" },
+              { key: "mpesa_callback_url", label: "Callback URL", placeholder: "https://your-public-ip/api/mpesa/callback", hint: "Must be publicly accessible from the internet" },
+              { key: "mpesa_tx_type", label: "Transaction Type", placeholder: "CustomerBuyGoodsOnline or CustomerPayBillOnline" },
+              { key: "mpesa_sandbox", label: "Sandbox Mode (true/false)", placeholder: "true", hint: "Set to false in production" },
+            ]}
+            onSave={saveSettings}
+          />
+        ) : <SystemConfigLock />
+      )}
+
+      {tab === "kra" && (
+        canSystemConfig ? (
+          <SettingsSection
+            title="KRA ETR / TIMS Integration"
+            keys={["kra_pin", "kra_branch_id", "kra_sandbox"]}
+            fields={[
+              { key: "kra_pin", label: "Trader KRA PIN", placeholder: "A123456789Z" },
+              { key: "kra_branch_id", label: "Branch / BHF ID", placeholder: "00 (Head Office)", hint: "2-digit branch code from KRA TIMS registration" },
+              { key: "kra_sandbox", label: "Sandbox Mode (true/false)", placeholder: "true", hint: "Use etims-sbx.kra.go.ke when true" },
+            ]}
+            onSave={saveSettings}
+          />
+        ) : <SystemConfigLock />
+      )}
+
+      {tab === "users" && <UsersSettings />}
+
+      {tab === "system" && (
+        <Card>
+          <CardHeader><CardTitle className="text-sm">System Info</CardTitle></CardHeader>
+          <CardContent className="text-sm space-y-2 text-gray-500">
+            <div className="flex justify-between"><span>Version</span><span>1.2.0</span></div>
+            <div className="flex justify-between"><span>Database</span><span>SQLite (local file)</span></div>
+            <div className="flex justify-between"><span>Currency</span><span>KES</span></div>
+            <div className="flex justify-between"><span>Default VAT</span><span>16%</span></div>
+            <div className="flex justify-between"><span>Logged in as</span>
+              <span>{user?.name} <span className="text-xs text-gray-400">({user?.role})</span></span>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}
