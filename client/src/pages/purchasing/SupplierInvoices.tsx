@@ -18,6 +18,9 @@ function ItemSearchInput({
 }) {
   const [q, setQ] = useState(value);
   const [open, setOpen] = useState(false);
+
+  // Sync display text when parent sets it (e.g. loading lines from a PO)
+  useEffect(() => { setQ(value); }, [value]);
   const ref = useRef<HTMLDivElement>(null);
 
   const { data: results = [] } = useQuery<SearchItem[]>({
