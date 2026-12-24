@@ -54,12 +54,15 @@ function calcTotals(items: { quantity: number; unitPrice: number; discount?: num
 }
 
 router.get("/", async (req, res) => {
-  const { branchId, date, status, search, page = "1", limit = "50" } = req.query as Record<string, string>;
+  const { branchId, date, dateFrom, dateTo, status, search, customerId, type, page = "1", limit = "50" } = req.query as Record<string, string>;
   const skip = (parseInt(page) - 1) * parseInt(limit);
-  const where = {
+  const where: any = {
     ...(branchId ? { branchId } : {}),
     ...(status ? { status } : {}),
+    ...(customerId ? { customerId } : {}),
+    ...(type ? { type } : { type: "INVOICE" }),
     ...(date ? { date: { gte: new Date(date + "T00:00:00"), lte: new Date(date + "T23:59:59") } } : {}),
+    ...(dateFrom || dateTo ? { date: { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) } } : {}),
     ...(search ? { OR: [{ invoiceNo: { contains: search } }, { customer: { name: { contains: search } } }] } : {}),
   };
   const [data, total] = await Promise.all([
@@ -83,14 +86,40 @@ router.get("/:id", async (req, res) => {
       branch: true,
       items: { include: { item: { include: { uom: true } } } },
       payments: true,
+      baseInvoice: { select: { id: true, invoiceNo: true, type: true } },
+      creditMemos: { select: { id: true, invoiceNo: true, total: true, date: true, status: true } },
     },
   });
-  res.json(invoice);
+  // quotationId is a plain FK — fetch the quotation separately
+  let quotation = null;
+  if (invoice.quotationId) {
+    quotation = await prisma.quotation.findUnique({
+      where: { id: invoice.quotationId },
+      select: { id: true, quotNo: true, status: true, createdAt: true },
+    });
+  }
+  res.json({ ...invoice, quotation });
 });
 
 router.post("/", async (req, res) => {
   const data = InvoiceSchema.parse(req.body);
   const userId = (req as any).user?.userId;
+  // Block selling below average cost price
+  const itemIds = data.items.map(i => i.itemId);
+  const [costBatches, itemNames] = await Promise.all([
+    prisma.stockBatch.groupBy({ by: ["itemId"], where: { itemId: { in: itemIds }, quantity: { gt: 0 } }, _avg: { costPrice: true } }),
+    prisma.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, name: true } }),
+  ]);
+  const costMap = Object.fromEntries(costBatches.map(b => [b.itemId, b._avg.costPrice ?? 0]));
+  const nameMap = Object.fromEntries(itemNames.map(i => [i.id, i.name]));
+  for (const item of data.items) {
+    const avgCost = costMap[item.itemId] ?? 0;
+    if (avgCost > 0 && item.unitPrice < avgCost * 0.999) {
+      res.status(400).json({ error: `Price for "${nameMap[item.itemId] ?? item.itemId}" (KES ${item.unitPrice.toFixed(2)}) is below cost (KES ${avgCost.toFixed(2)})` });
+      return;
+    }
+  }
+
   const { lines, subTotal, discount, taxAmount, total, invoiceDiscount } = calcTotals(data.items, data.invoiceDiscount ?? 0);
   const count = await prisma.invoice.count();
   const invoiceNo = `INV-${String(count + 1).padStart(7, "0")}`;

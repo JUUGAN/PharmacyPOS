@@ -108,13 +108,13 @@ router.get("/search", async (req, res) => {
   });
   // Attach stockOnHand
   const ids = items.map(i => i.id);
-  const batches = ids.length ? await prisma.stockBatch.groupBy({
-    by: ["itemId"],
-    where: { itemId: { in: ids } },
-    _sum: { quantity: true },
-  }) : [];
-  const stockMap = Object.fromEntries(batches.map(b => [b.itemId, b._sum.quantity ?? 0]));
-  return res.json(items.map(i => ({ ...i, stockOnHand: stockMap[i.id] ?? 0 })));
+  const [stockBatches, costBatches] = await Promise.all([
+    ids.length ? prisma.stockBatch.groupBy({ by: ["itemId"], where: { itemId: { in: ids } }, _sum: { quantity: true } }) : Promise.resolve([]),
+    ids.length ? prisma.stockBatch.groupBy({ by: ["itemId"], where: { itemId: { in: ids }, quantity: { gt: 0 } }, _avg: { costPrice: true } }) : Promise.resolve([]),
+  ]);
+  const stockMap = Object.fromEntries(stockBatches.map(b => [b.itemId, b._sum.quantity ?? 0]));
+  const costMap = Object.fromEntries(costBatches.map(b => [b.itemId, b._avg.costPrice ?? 0]));
+  return res.json(items.map(i => ({ ...i, stockOnHand: stockMap[i.id] ?? 0, avgCostPrice: costMap[i.id] ?? 0 })));
 });
 
 router.get("/:id", async (req, res) => {

@@ -28,6 +28,24 @@ router.get("/stock", async (req, res) => {
   res.json(batches);
 });
 
+// Return available batches grouped by itemId — used by Quote→Invoice batch selection
+router.get("/item-batches", async (req, res) => {
+  const { itemIds, branchId } = req.query as Record<string, string>;
+  if (!itemIds) return res.json({});
+  const ids = itemIds.split(",").filter(Boolean);
+  const wh = branchId ? await prisma.warehouse.findFirst({ where: { branchId, isDefault: true } }) : null;
+  const batches = await prisma.stockBatch.findMany({
+    where: { itemId: { in: ids }, quantity: { gt: 0 }, ...(wh ? { warehouseId: wh.id } : {}) },
+    orderBy: { expiryDate: "asc" },
+  });
+  const result: Record<string, any[]> = {};
+  for (const b of batches) {
+    if (!result[b.itemId]) result[b.itemId] = [];
+    result[b.itemId].push(b);
+  }
+  return res.json(result);
+});
+
 router.get("/stock/expiring", async (req, res) => {
   const days = parseInt((req.query.days as string) || "90");
   const cutoff = new Date(Date.now() + days * 86400000);

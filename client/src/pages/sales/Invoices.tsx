@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useSearchParams, useNavigate } from "react-router-dom";
 import { Search, Eye, X } from "lucide-react";
 import api from "../../lib/api";
 
@@ -16,6 +17,9 @@ interface Invoice {
   paid: number;
   balance: number;
   quotationId?: string;
+  quotation?: { id: string; quotNo: string; status: string; createdAt: string };
+  baseInvoice?: { id: string; invoiceNo: string; type: string };
+  creditMemos?: Array<{ id: string; invoiceNo: string; total: number; date: string; status: string }>;
   items?: Array<{
     id: string;
     quantity: number;
@@ -23,7 +27,7 @@ interface Invoice {
     lineTotal: number;
     item?: { name: string; code: string; uom?: { code: string } };
   }>;
-  payments?: Array<{ id: string; method: string; amount: number; date: string }>;
+  payments?: Array<{ id: string; paymentNo?: string; method: string; amount: number; date: string }>;
 }
 
 const PAY_COLORS: Record<string, string> = {
@@ -42,6 +46,7 @@ function Badge({ label, colors }: { label: string; colors: Record<string, string
 }
 
 function InvoiceDetailDialog({ inv, onClose }: { inv: Invoice; onClose: () => void }) {
+  const navigate = useNavigate();
   const { data } = useQuery<Invoice>({
     queryKey: ["invoice", inv.id],
     queryFn: () => api.get(`/sales/${inv.id}`).then(r => r.data),
@@ -106,12 +111,63 @@ function InvoiceDetailDialog({ inv, onClose }: { inv: Invoice; onClose: () => vo
           {(full.payments ?? []).length > 0 && (
             <>
               <h3 className="text-xs font-semibold text-gray-500 uppercase mb-2">Payments</h3>
-              <div className="space-y-1">
+              <div className="space-y-1 mb-4">
                 {full.payments!.map(p => (
                   <div key={p.id} className="flex items-center justify-between bg-gray-50 rounded-lg px-3 py-2 text-sm">
                     <span className="text-gray-600">{p.method}</span>
+                    <span className="text-gray-400 text-xs">{p.paymentNo}</span>
                     <span className="font-medium">KSh {p.amount.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</span>
                   </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {/* Document Chain */}
+          {(full.quotation || full.baseInvoice || (full.creditMemos ?? []).length > 0) && (
+            <>
+              <h3 className="text-xs font-semibold text-gray-500 uppercase mb-2 mt-4">Document Chain</h3>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {full.quotation && (
+                  <button onClick={() => { onClose(); navigate(`/sales/quotations?open=${full.quotation!.quotNo}`); }}
+                    className="bg-purple-50 border border-purple-200 text-purple-700 rounded-lg px-3 py-2 font-mono hover:bg-purple-100 transition">
+                    📄 Quotation: {full.quotation.quotNo}
+                    <span className="ml-1 text-purple-400">{full.quotation.status}</span>
+                  </button>
+                )}
+                {full.quotation && <span className="text-gray-300 font-bold">→</span>}
+                {full.baseInvoice ? (
+                  <>
+                    <button onClick={() => { onClose(); navigate(`/sales/invoices?open=${full.baseInvoice!.invoiceNo}`); }}
+                      className="bg-blue-50 border border-blue-200 text-blue-700 rounded-lg px-3 py-2 font-mono hover:bg-blue-100 transition">
+                      🧾 Base: {full.baseInvoice.invoiceNo}
+                    </button>
+                    <span className="text-gray-300 font-bold">→</span>
+                    <span className="bg-teal-50 border border-teal-200 text-teal-700 rounded-lg px-3 py-2 font-mono font-semibold">
+                      📝 This Memo: {full.invoiceNo}
+                    </span>
+                  </>
+                ) : (
+                  <span className="bg-blue-50 border border-blue-200 text-blue-700 rounded-lg px-3 py-2 font-mono font-semibold">
+                    🧾 This Invoice: {full.invoiceNo}
+                  </span>
+                )}
+                {(full.payments ?? []).length > 0 && (
+                  <>
+                    <span className="text-gray-300 font-bold">→</span>
+                    <span className="bg-green-50 border border-green-200 text-green-700 rounded-lg px-3 py-2">
+                      💳 {full.payments!.length} Payment{full.payments!.length !== 1 ? "s" : ""}
+                    </span>
+                  </>
+                )}
+                {(full.creditMemos ?? []).map(cm => (
+                  <span key={cm.id} className="flex items-center gap-2">
+                    <span className="text-gray-300 font-bold">→</span>
+                    <button onClick={() => { onClose(); navigate(`/sales/ar-credit-memos?open=${cm.invoiceNo}`); }}
+                      className="bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 font-mono hover:bg-red-100 transition">
+                      📋 Memo: {cm.invoiceNo} · KSh {Math.abs(cm.total).toLocaleString("en-KE", { minimumFractionDigits: 2 })}
+                    </button>
+                  </span>
                 ))}
               </div>
             </>
@@ -126,13 +182,16 @@ const STATUS_FILTERS = ["ALL", "POSTED", "DRAFT", "CANCELLED"];
 const PAY_FILTERS = ["ALL", "UNPAID", "PARTIAL", "PAID"];
 
 export default function Invoices() {
-  const [search, setSearch] = useState("");
-  const [dSearch, setDSearch] = useState("");
+  const [urlParams] = useSearchParams();
+  const openParam = urlParams.get("open") ?? "";
+  const [search, setSearch] = useState(() => openParam || "");
+  const [dSearch, setDSearch] = useState(() => openParam || "");
   const [status, setStatus] = useState("ALL");
   const [payStatus, setPayStatus] = useState("ALL");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [viewInv, setViewInv] = useState<Invoice | undefined>();
+  const [autoOpened, setAutoOpened] = useState(false);
 
   useEffect(() => { const t = setTimeout(() => setDSearch(search), 300); return () => clearTimeout(t); }, [search]);
 
@@ -151,6 +210,14 @@ export default function Invoices() {
       return d;
     }),
   });
+
+  // Auto-open from URL ?open= param
+  useEffect(() => {
+    if (openParam && !autoOpened && data?.data?.length === 1) {
+      setViewInv(data.data[0]);
+      setAutoOpened(true);
+    }
+  }, [openParam, data, autoOpened]);
 
   return (
     <div className="p-6">

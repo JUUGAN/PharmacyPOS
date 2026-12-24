@@ -16,9 +16,9 @@ import { Link } from "react-router-dom";
 interface UomOption { id: string; code: string; name: string; factor: number; }
 
 interface CartItem {
-  itemId: string; name: string; genericName?: string;
+  itemId: string; name: string; itemCode: string; genericName?: string;
   uomId: string; uom: string; uomOptions: UomOption[];
-  basePrice: number; insurancePrice: number;
+  basePrice: number; insurancePrice: number; costPrice: number;
   quantity: number; unitPrice: number; discount: number;
   taxRate: number; taxAmount: number; lineTotal: number;
   requirePrescription: boolean; batchNo?: string;
@@ -158,6 +158,8 @@ function ReceiptPrint({ invoice, settings }: { invoice: Invoice; settings: Recor
   const phone = settings["phone"] ?? "";
   const address = settings["address"] ?? "";
   const pin = settings["kra_pin"] ?? "";
+  const email = settings["email"] ?? "";
+  const mpesaTill = settings["branch_mpesa_till"] ?? "";
 
   return (
     <div className="font-mono text-xs space-y-1 p-4 max-w-xs mx-auto print-receipt">
@@ -165,6 +167,8 @@ function ReceiptPrint({ invoice, settings }: { invoice: Invoice; settings: Recor
         <p className="text-sm font-bold">{pharmacyName}</p>
         {address && <p>{address}</p>}
         {phone && <p>Tel: {phone}</p>}
+        {email && <p>{email}</p>}
+        {mpesaTill && <p>M-Pesa Till: {mpesaTill}</p>}
         {pin && <p>PIN: {pin}</p>}
       </div>
       <div className="flex justify-between"><span>Receipt:</span><span>{invoice.invoiceNo}</span></div>
@@ -467,9 +471,10 @@ export default function POSScreen() {
       const taxAmount = 1 * basePrice * (taxRate / 100);
       const lineTotal = 1 * basePrice + taxAmount;
       return [...prev, {
-        itemId: item.id, name: item.name, genericName: item.genericName,
+        itemId: item.id, name: item.name, itemCode: item.code ?? "", genericName: item.genericName,
         uomId: item.uom?.id ?? "", uom: item.uom?.code ?? "", uomOptions,
         basePrice: item.sellingPrice, insurancePrice: item.insurancePrice ?? 0,
+        costPrice: item.avgCostPrice ?? 0,
         quantity: 1, unitPrice: basePrice, discount: 0,
         taxRate, taxAmount, lineTotal,
         requirePrescription: item.requirePrescription,
@@ -672,8 +677,10 @@ export default function POSScreen() {
                     <p className="font-medium text-sm leading-tight">{item.name}</p>
                     <div className="flex gap-1 items-center mt-0.5 flex-wrap">
                       <span className="text-xs text-muted-foreground">{item.uom}</span>
+                      {item.itemCode && <span className="text-xs font-mono text-muted-foreground">{item.itemCode}</span>}
                       {item.requirePrescription && <Badge variant="warning" className="text-xs">Rx</Badge>}
                       {item.stockOnHand <= item.quantity && <Badge variant="destructive" className="text-xs">Low stock: {item.stockOnHand}</Badge>}
+                      {item.costPrice > 0 && item.unitPrice < item.costPrice && <Badge variant="destructive" className="text-xs">Below cost!</Badge>}
                     </div>
                   </div>
                   <div className="text-right shrink-0">

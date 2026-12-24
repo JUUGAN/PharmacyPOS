@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams, useNavigate } from "react-router-dom";
 import { Plus, Trash2, CheckCircle, Eye, FileText } from "lucide-react";
 import { Button, Input, Select, Field, Dialog, Table, TableHeader, TableBody, TableRow, TableHead, TableCell, Badge, EmptyState, Spinner, useToast } from "@/components/ui";
 import api from "@/lib/api";
@@ -254,12 +254,14 @@ function SIForm({ onClose, onCreated, initialPoId }: SIFormProps) {
 }
 
 function SIDetail({ siId, onClose }: { siId: string; onClose: () => void }) {
+  const navigate = useNavigate();
   const { data: si, isLoading } = useQuery({
     queryKey: ["supplier-invoice", siId],
     queryFn: () => api.get(`/supplier-invoices/${siId}`).then(r => r.data),
   });
   if (isLoading) return <div className="flex justify-center py-8"><Spinner className="h-6 w-6" /></div>;
   if (!si) return null;
+  const hasChain = si.po || si.baseSI || (si.apCreditMemos?.length > 0);
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-3 gap-4 text-sm">
@@ -297,6 +299,44 @@ function SIDetail({ siId, onClose }: { siId: string; onClose: () => void }) {
         <div className="font-semibold"><span>Total: </span><span>{fmt(si.total)}</span></div>
       </div>
       {si.notes && <p className="text-sm text-muted-foreground">Notes: {si.notes}</p>}
+      {hasChain && (
+        <div>
+          <h3 className="text-xs font-semibold text-gray-500 uppercase mb-2">Document Chain</h3>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {si.po && (
+              <span className="bg-purple-50 border border-purple-200 text-purple-700 rounded-lg px-3 py-2 font-mono">
+                📋 LPO: {si.po.poNo}
+              </span>
+            )}
+            {si.po && <span className="text-gray-300 font-bold">→</span>}
+            {si.baseSI ? (
+              <>
+                <button onClick={() => { onClose(); navigate(`/purchasing/supplier-invoices?open=${si.baseSI.invoiceNo}`); }}
+                  className="bg-blue-50 border border-blue-200 text-blue-700 rounded-lg px-3 py-2 font-mono hover:bg-blue-100 transition">
+                  🧾 Base: {si.baseSI.invoiceNo}
+                </button>
+                <span className="text-gray-300 font-bold">→</span>
+                <span className="bg-orange-50 border border-orange-200 text-orange-700 rounded-lg px-3 py-2 font-mono font-semibold">
+                  📝 This Memo: {si.invoiceNo}
+                </span>
+              </>
+            ) : (
+              <span className="bg-orange-50 border border-orange-200 text-orange-700 rounded-lg px-3 py-2 font-mono font-semibold">
+                🧾 This Invoice: {si.invoiceNo}
+              </span>
+            )}
+            {(si.apCreditMemos ?? []).map((cm: any) => (
+              <span key={cm.id} className="flex items-center gap-2">
+                <span className="text-gray-300 font-bold">→</span>
+                <button onClick={() => { onClose(); navigate(`/purchasing/ap-credit-memos?open=${cm.invoiceNo}`); }}
+                  className="bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 font-mono hover:bg-red-100 transition">
+                  📋 Memo: {cm.invoiceNo}
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="flex justify-end"><Button variant="outline" onClick={onClose}>Close</Button></div>
     </div>
   );
@@ -308,15 +348,43 @@ const payColors: Record<string, any> = { UNPAID: "secondary", PARTIAL: "warning"
 export default function SupplierInvoices() {
   const [searchParams] = useSearchParams();
   const initialPoId = searchParams.get("poId") ?? undefined;
+  const openParam = searchParams.get("open") ?? "";
   const [openForm, setOpenForm] = useState(!!initialPoId);
   const [viewId, setViewId] = useState<string | null>(null);
   const { toast } = useToast();
   const qc = useQueryClient();
 
+  const [status, setStatus] = useState("ALL");
+  const [payStatus, setPayStatus] = useState("ALL");
+  const [search, setSearch] = useState(() => openParam || "");
+  const [dSearch, setDSearch] = useState(() => openParam || "");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [autoOpened, setAutoOpened] = useState(false);
+
+  useEffect(() => { const t = setTimeout(() => setDSearch(search), 300); return () => clearTimeout(t); }, [search]);
+
+  const qparams = new URLSearchParams();
+  if (status !== "ALL") qparams.set("status", status);
+  if (dSearch) qparams.set("search", dSearch);
+  if (dateFrom) qparams.set("dateFrom", dateFrom);
+  if (dateTo) qparams.set("dateTo", dateTo);
+  qparams.set("limit", "100");
+
   const { data: invoices = [], isLoading } = useQuery<any[]>({
-    queryKey: ["supplier-invoices"],
-    queryFn: () => api.get("/supplier-invoices").then(r => r.data),
+    queryKey: ["supplier-invoices", status, payStatus, dSearch, dateFrom, dateTo],
+    queryFn: () => api.get(`/supplier-invoices?${qparams.toString()}`).then(r => r.data),
   });
+
+  const filtered = payStatus !== "ALL" ? invoices.filter((si: any) => si.paymentStatus === payStatus) : invoices;
+
+  // Auto-open from URL ?open= param
+  useEffect(() => {
+    if (openParam && !autoOpened && filtered.length === 1) {
+      setViewId(filtered[0].id);
+      setAutoOpened(true);
+    }
+  }, [openParam, filtered, autoOpened]);
 
   const postMut = useMutation({
     mutationFn: (id: string) => api.post(`/supplier-invoices/${id}/post`),
@@ -324,14 +392,39 @@ export default function SupplierInvoices() {
     onError: (e: Error) => toast(e.message, "error"),
   });
 
+  const STATUS_OPTS = ["ALL", "POSTED", "DRAFT", "CANCELLED"];
+  const PAY_OPTS = ["ALL", "UNPAID", "PARTIAL", "PAID"];
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold">Supplier Invoices</h1>
-          <p className="text-sm text-muted-foreground">Accounts payable — invoices from suppliers</p>
+          <p className="text-sm text-muted-foreground">{filtered.length} invoices</p>
         </div>
         <Button size="sm" onClick={() => setOpenForm(true)}><Plus className="h-4 w-4" />New Invoice</Button>
+      </div>
+
+      {/* Filter bar */}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex gap-1 bg-gray-100 rounded-lg p-1">
+          {STATUS_OPTS.map(s => (
+            <button key={s} onClick={() => setStatus(s)} className={`px-3 py-1 rounded-md text-xs font-medium transition ${status === s ? "bg-white shadow text-orange-700" : "text-gray-500 hover:text-gray-700"}`}>{s}</button>
+          ))}
+        </div>
+        <div className="flex gap-1 bg-gray-100 rounded-lg p-1">
+          {PAY_OPTS.map(s => (
+            <button key={s} onClick={() => setPayStatus(s)} className={`px-3 py-1 rounded-md text-xs font-medium transition ${payStatus === s ? "bg-white shadow text-orange-700" : "text-gray-500 hover:text-gray-700"}`}>{s}</button>
+          ))}
+        </div>
+        <div className="relative">
+          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-xs">🔍</span>
+          <input className="pl-7 pr-3 py-1.5 border border-gray-200 rounded-lg text-sm w-48 focus:outline-none focus:ring-2 focus:ring-orange-400" placeholder="Search…" value={search} onChange={e => setSearch(e.target.value)} />
+        </div>
+        <input type="date" className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
+        <span className="text-gray-400 text-sm">to</span>
+        <input type="date" className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" value={dateTo} onChange={e => setDateTo(e.target.value)} />
+        {(dateFrom || dateTo) && <button onClick={() => { setDateFrom(""); setDateTo(""); }} className="text-xs text-gray-400 hover:text-red-500">Clear</button>}
       </div>
 
       {isLoading ? (
@@ -349,10 +442,10 @@ export default function SupplierInvoices() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {!invoices.length && (
+              {!filtered.length && (
                 <TableRow><TableCell colSpan={9}><EmptyState title="No supplier invoices" icon={FileText} description="Create a supplier invoice from a purchase order or directly" /></TableCell></TableRow>
               )}
-              {invoices.map((si: any) => (
+              {filtered.map((si: any) => (
                 <TableRow key={si.id}>
                   <TableCell className="font-mono text-sm">{si.invoiceNo}</TableCell>
                   <TableCell className="font-medium">{si.supplier?.name}</TableCell>

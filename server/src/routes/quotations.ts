@@ -39,12 +39,13 @@ function calcLines(lines: z.infer<typeof LineSchema>[]) {
 
 // List
 router.get("/", async (req, res) => {
-  const { status, search, branchId, page = "1", limit = "50" } = req.query as Record<string, string>;
+  const { status, search, branchId, dateFrom, dateTo, page = "1", limit = "50" } = req.query as Record<string, string>;
   const skip = (parseInt(page) - 1) * parseInt(limit);
-  const where = {
+  const where: any = {
     ...(branchId ? { branchId } : {}),
     ...(status && status !== "ALL" ? { status } : {}),
     ...(search ? { OR: [{ quotNo: { contains: search } }, { customer: { name: { contains: search } } }] } : {}),
+    ...(dateFrom || dateTo ? { createdAt: { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) } } : {}),
   };
   const [data, total] = await Promise.all([
     prisma.quotation.findMany({
@@ -73,7 +74,19 @@ router.get("/:id", async (req, res) => {
       },
     },
   });
-  res.json(q);
+  // invoiceId is a plain FK — fetch the invoice separately
+  let invoice = null;
+  if (q.invoiceId) {
+    invoice = await prisma.invoice.findUnique({
+      where: { id: q.invoiceId },
+      select: {
+        id: true, invoiceNo: true, total: true, date: true, status: true, paymentStatus: true, paid: true, balance: true,
+        payments: { select: { id: true, paymentNo: true, method: true, amount: true, date: true } },
+        creditMemos: { select: { id: true, invoiceNo: true, total: true, date: true } },
+      },
+    });
+  }
+  res.json({ ...q, invoice });
 });
 
 // Create
@@ -131,7 +144,8 @@ router.post("/:id/confirm", async (req, res) => {
   res.json(q);
 });
 
-// Convert to Invoice
+// Convert to Invoice — accepts batchAssignments from the batch selection dialog
+// batchAssignments: { [lineId]: { batchId: string; batchNo: string } }
 router.post("/:id/convert", async (req, res) => {
   const quot = await prisma.quotation.findUniqueOrThrow({
     where: { id: req.params.id },
@@ -141,6 +155,9 @@ router.post("/:id/convert", async (req, res) => {
   if (quot.status === "CANCELLED") { res.status(400).json({ error: "Cannot convert cancelled quotation" }); return; }
 
   const userId = (req as any).user?.userId;
+  // batchAssignments: Record<lineId, batchNo>
+  const batchMap: Record<string, string> = req.body?.batchAssignments ?? {};
+
   const count = await prisma.invoice.count();
   const invoiceNo = `INV-${String(count + 1).padStart(7, "0")}`;
 
@@ -170,11 +187,47 @@ router.post("/:id/convert", async (req, res) => {
             taxRate: l.taxRate,
             taxAmount: l.taxAmount,
             lineTotal: l.lineTotal,
+            batchNo: batchMap[l.id] || undefined,
           })),
         },
       },
     });
     await tx.quotation.update({ where: { id: quot.id }, data: { status: "CONVERTED", invoiceId: inv.id } });
+
+    // Deduct stock (FIFO by expiry, respecting user batch selection)
+    for (const line of quot.lines) {
+      const itemMeta = await tx.item.findUnique({ where: { id: line.itemId }, select: { isInventoryItem: true, name: true } });
+      if (itemMeta?.isInventoryItem === false) continue;
+
+      const chosenBatchNo = batchMap[line.id];
+      let remaining = line.qty;
+
+      if (chosenBatchNo) {
+        // Deduct from the user-selected batch first, then fall back to FIFO
+        const chosen = await tx.stockBatch.findFirst({ where: { itemId: line.itemId, batchNo: chosenBatchNo, quantity: { gt: 0 } } });
+        if (chosen) {
+          const take = Math.min(chosen.quantity, remaining);
+          await tx.stockBatch.update({ where: { id: chosen.id }, data: { quantity: chosen.quantity - take } });
+          remaining -= take;
+        }
+      }
+      if (remaining > 0) {
+        const batches = await tx.stockBatch.findMany({ where: { itemId: line.itemId, quantity: { gt: 0 } }, orderBy: { expiryDate: "asc" } });
+        for (const batch of batches) {
+          if (remaining <= 0) break;
+          const take = Math.min(batch.quantity, remaining);
+          await tx.stockBatch.update({ where: { id: batch.id }, data: { quantity: batch.quantity - take } });
+          remaining -= take;
+        }
+      }
+
+      const wh = await tx.warehouse.findFirst({ where: { branchId: quot.branchId, isDefault: true } });
+      if (wh) {
+        await tx.stockMovement.create({
+          data: { type: "SALE", itemId: line.itemId, warehouseId: wh.id, quantity: -line.qty, reference: invoiceNo, userId: userId ?? undefined, batchNo: batchMap[line.id] || undefined },
+        });
+      }
+    }
     return inv;
   });
   res.json(result);

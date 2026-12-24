@@ -41,7 +41,8 @@ const NAV: NavItem[] = [
     label: "Sales", icon: FileText, navKey: "sales",
     children: [
       { label: "Quotations", href: "/sales/quotations" },
-      { label: "Invoices",   href: "/sales/invoices" },
+      { label: "Invoices",        href: "/sales/invoices" },
+      { label: "A/R Credit Memos", href: "/sales/ar-credit-memos" },
     ],
   },
   {
@@ -61,6 +62,7 @@ const NAV: NavItem[] = [
       { label: "Purchase Orders (LPO)", href: "/purchasing/orders" },
       { label: "Goods Received (GRN)",  href: "/purchasing/grn" },
       { label: "Supplier Invoices",     href: "/purchasing/supplier-invoices" },
+      { label: "A/P Credit Memos",      href: "/purchasing/ap-credit-memos" },
       { label: "Suppliers",             href: "/masters/business-partners?type=SUPPLIER" },
     ],
   },

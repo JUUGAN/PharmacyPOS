@@ -5,12 +5,19 @@ import prisma from "../lib/prisma";
 const router = Router();
 
 router.get("/", async (req, res) => {
-  const { supplierId, status } = req.query as Record<string, string>;
+  const { supplierId, status, dateFrom, dateTo, type, search, page = "1", limit = "100" } = req.query as Record<string, string>;
+  const skip = (parseInt(page) - 1) * parseInt(limit);
+  const where: any = {
+    ...(supplierId ? { supplierId } : {}),
+    ...(status ? { status } : {}),
+    ...(type ? { type } : { type: "INVOICE" }),
+    ...(search ? { OR: [{ invoiceNo: { contains: search } }, { supplier: { name: { contains: search } } }] } : {}),
+    ...(dateFrom || dateTo ? { date: { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) } } : {}),
+  };
   const invoices = await prisma.supplierInvoice.findMany({
-    where: {
-      ...(supplierId ? { supplierId } : {}),
-      ...(status ? { status } : {}),
-    },
+    where,
+    skip,
+    take: parseInt(limit),
     include: {
       supplier: true,
       branch: true,
@@ -19,7 +26,6 @@ router.get("/", async (req, res) => {
       _count: { select: { items: true } },
     },
     orderBy: { date: "desc" },
-    take: 100,
   });
   res.json(invoices);
 });
@@ -47,6 +53,8 @@ router.get("/:id", async (req, res) => {
       createdBy: { select: { id: true, name: true } },
       postedBy: { select: { id: true, name: true } },
       items: { include: { item: { include: { uom: true } } } },
+      baseSI: { select: { id: true, invoiceNo: true, type: true } },
+      apCreditMemos: { select: { id: true, invoiceNo: true, total: true, date: true, status: true } },
     },
   });
   res.json(invoice);

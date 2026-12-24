@@ -1,0 +1,198 @@
+import { Router } from "express";
+import { z } from "zod";
+import prisma from "../lib/prisma";
+
+const router = Router();
+
+const CreditMemoItemSchema = z.object({
+  itemId: z.string(),
+  quantity: z.number().positive(),
+  unitPrice: z.number().min(0),
+  discount: z.number().min(0).max(100).optional(),
+  taxRate: z.number().min(0).optional(),
+  batchNo: z.string().optional(),
+});
+
+const ARCreditMemoSchema = z.object({
+  baseInvoiceId: z.string().optional(),
+  branchId: z.string(),
+  customerId: z.string().optional(),
+  notes: z.string().optional(),
+  items: z.array(CreditMemoItemSchema).min(1),
+});
+
+const APCreditMemoSchema = z.object({
+  baseSIId: z.string().optional(),
+  supplierId: z.string(),
+  branchId: z.string(),
+  notes: z.string().optional(),
+  items: z.array(z.object({
+    itemId: z.string(),
+    quantity: z.number().positive(),
+    unitCost: z.number().min(0),
+    discount: z.number().min(0).optional(),
+    taxRate: z.number().min(0).optional(),
+    batchNo: z.string().optional(),
+  })).min(1),
+});
+
+function calcLines(items: { quantity: number; unitPrice?: number; unitCost?: number; discount?: number; taxRate?: number }[]) {
+  let subTotal = 0, discount = 0, taxAmount = 0;
+  const lines = items.map(i => {
+    const price = i.unitPrice ?? i.unitCost ?? 0;
+    const gross = i.quantity * price;
+    const discAmt = gross * ((i.discount ?? 0) / 100);
+    const taxable = gross - discAmt;
+    const tax = taxable * ((i.taxRate ?? 0) / 100);
+    subTotal += gross; discount += discAmt; taxAmount += tax;
+    return { ...i, taxAmount: tax, lineTotal: taxable + tax, discountAmt: discAmt };
+  });
+  return { lines, subTotal, discount, taxAmount, total: Math.max(0, subTotal - discount + taxAmount) };
+}
+
+// ─── A/R Credit Memos ────────────────────────────────────────────────────────
+
+router.get("/ar", async (req, res) => {
+  const { page = "1", limit = "50", search, dateFrom, dateTo } = req.query as Record<string, string>;
+  const skip = (parseInt(page) - 1) * parseInt(limit);
+  const where: any = { type: "CREDIT_NOTE" };
+  if (search) where.OR = [{ invoiceNo: { contains: search } }, { customer: { name: { contains: search } } }];
+  if (dateFrom || dateTo) where.date = { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) };
+  const [data, total] = await Promise.all([
+    prisma.invoice.findMany({ where, skip, take: parseInt(limit), orderBy: { date: "desc" }, include: { customer: { select: { name: true } }, branch: { select: { name: true } }, baseInvoice: { select: { invoiceNo: true } } } }),
+    prisma.invoice.count({ where }),
+  ]);
+  res.json({ data, total });
+});
+
+router.post("/ar", async (req, res) => {
+  const data = ARCreditMemoSchema.parse(req.body);
+  const userId = (req as any).user?.userId;
+  if (!data.baseInvoiceId && !data.notes?.trim()) {
+    res.status(400).json({ error: "A reason/notes is required for manual credit memos without a base document" });
+    return;
+  }
+  const baseInv = data.baseInvoiceId ? await prisma.invoice.findUniqueOrThrow({ where: { id: data.baseInvoiceId } }) : null;
+
+  const { lines, subTotal, discount, taxAmount, total } = calcLines(data.items as any);
+  const count = await prisma.invoice.count();
+  const invoiceNo = `CM-${String(count + 1).padStart(7, "0")}`;
+
+  const memo = await prisma.$transaction(async tx => {
+    const cm = await tx.invoice.create({
+      data: {
+        invoiceNo, type: "CREDIT_NOTE",
+        baseInvoiceId: data.baseInvoiceId,
+        customerId: data.customerId ?? baseInv?.customerId,
+        branchId: data.branchId,
+        userId, status: "POSTED", paymentStatus: "PAID",
+        subTotal, discount, taxAmount,
+        total: -total, paid: -total, balance: 0,
+        notes: data.notes,
+        items: {
+          create: lines.map(l => ({
+            itemId: (l as any).itemId, quantity: l.quantity,
+            unitPrice: (l as any).unitPrice ?? 0,
+            discount: l.discount ?? 0, taxRate: l.taxRate ?? 0,
+            taxAmount: l.taxAmount, lineTotal: l.lineTotal,
+            batchNo: (l as any).batchNo,
+          })),
+        },
+      },
+    });
+    // Return stock (add back to batches using FEFO)
+    for (const line of lines) {
+      const itemMeta = await tx.item.findUnique({ where: { id: (line as any).itemId }, select: { isInventoryItem: true } });
+      if (itemMeta?.isInventoryItem === false) continue;
+      const wh = await tx.warehouse.findFirst({ where: { branchId: data.branchId, isDefault: true } });
+      if (!wh) continue;
+      // Add back to the specific batch if known, otherwise add to a generic return batch
+      const batchNo = (line as any).batchNo;
+      if (batchNo) {
+        const existing = await tx.stockBatch.findFirst({ where: { itemId: (line as any).itemId, batchNo, warehouseId: wh.id } });
+        if (existing) {
+          await tx.stockBatch.update({ where: { id: existing.id }, data: { quantity: existing.quantity + line.quantity } });
+        } else {
+          await tx.stockBatch.create({ data: { batchNo, itemId: (line as any).itemId, warehouseId: wh.id, quantity: line.quantity, costPrice: 0 } });
+        }
+      }
+      await tx.stockMovement.create({
+        data: { type: "RETURN", itemId: (line as any).itemId, warehouseId: wh.id, quantity: line.quantity, reference: invoiceNo, userId, batchNo },
+      });
+    }
+    return cm;
+  });
+  res.status(201).json(memo);
+});
+
+// ─── A/P Credit Memos ────────────────────────────────────────────────────────
+
+router.get("/ap", async (req, res) => {
+  const { page = "1", limit = "50", search, dateFrom, dateTo } = req.query as Record<string, string>;
+  const skip = (parseInt(page) - 1) * parseInt(limit);
+  const where: any = { type: "CREDIT_NOTE" };
+  if (search) where.OR = [{ invoiceNo: { contains: search } }, { supplier: { name: { contains: search } } }];
+  if (dateFrom || dateTo) where.date = { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) };
+  const [data, total] = await Promise.all([
+    prisma.supplierInvoice.findMany({
+      where, skip, take: parseInt(limit), orderBy: { date: "desc" },
+      include: { supplier: { select: { name: true } }, branch: { select: { name: true } }, baseSI: { select: { invoiceNo: true } } },
+    }),
+    prisma.supplierInvoice.count({ where }),
+  ]);
+  res.json({ data, total });
+});
+
+router.post("/ap", async (req, res) => {
+  const data = APCreditMemoSchema.parse(req.body);
+  const userId = (req as any).user?.userId;
+
+  const { lines, subTotal, discount, taxAmount, total } = calcLines(data.items.map(i => ({ ...i, unitPrice: i.unitCost })));
+  const count = await prisma.supplierInvoice.count();
+  const invoiceNo = `APCM-${String(count + 1).padStart(6, "0")}`;
+
+  const memo = await prisma.$transaction(async tx => {
+    const cm = await tx.supplierInvoice.create({
+      data: {
+        invoiceNo, type: "CREDIT_NOTE",
+        baseSIId: data.baseSIId,
+        supplierId: data.supplierId,
+        branchId: data.branchId,
+        createdById: userId, status: "POSTED", paymentStatus: "PAID",
+        subTotal, taxAmount, total: -total, paid: -total, balance: 0,
+        notes: data.notes,
+        items: {
+          create: lines.map((l, i) => ({
+            itemId: (data.items[i] as any).itemId, quantity: l.quantity,
+            unitCost: (data.items[i] as any).unitCost ?? 0,
+            discount: l.discount ?? 0, taxRate: l.taxRate ?? 0,
+            taxAmount: l.taxAmount, amount: l.lineTotal,
+            batchNo: (data.items[i] as any).batchNo,
+          })),
+        },
+      },
+    });
+    // Deduct returned stock from supplier (remove from warehouse)
+    for (const item of data.items) {
+      const itemMeta = await tx.item.findUnique({ where: { id: item.itemId }, select: { isInventoryItem: true } });
+      if (itemMeta?.isInventoryItem === false) continue;
+      const wh = await tx.warehouse.findFirst({ where: { branchId: data.branchId, isDefault: true } });
+      if (!wh) continue;
+      let remaining = item.quantity;
+      const batches = await tx.stockBatch.findMany({ where: { itemId: item.itemId, quantity: { gt: 0 }, warehouseId: wh.id }, orderBy: { expiryDate: "asc" } });
+      for (const b of batches) {
+        if (remaining <= 0) break;
+        const take = Math.min(b.quantity, remaining);
+        await tx.stockBatch.update({ where: { id: b.id }, data: { quantity: b.quantity - take } });
+        remaining -= take;
+      }
+      await tx.stockMovement.create({
+        data: { type: "RETURN", itemId: item.itemId, warehouseId: wh.id, quantity: -item.quantity, reference: invoiceNo, userId },
+      });
+    }
+    return cm;
+  });
+  res.status(201).json(memo);
+});
+
+export default router;

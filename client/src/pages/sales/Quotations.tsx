@@ -1,7 +1,8 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm, useFieldArray } from "react-hook-form";
-import { Plus, Search, ChevronDown, X, Trash2, Eye, FileText, CheckCircle, Ban, ArrowRightCircle } from "lucide-react";
+import { useSearchParams, useNavigate } from "react-router-dom";
+import { Plus, Search, ChevronDown, X, Trash2, Eye, FileText, CheckCircle, Ban, ArrowRightCircle, Layers } from "lucide-react";
 import api from "../../lib/api";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -42,6 +43,11 @@ interface Quotation {
   discount: number;
   total: number;
   invoiceId?: string;
+  invoice?: {
+    id: string; invoiceNo: string; total: number; date: string; status: string; paymentStatus: string; paid: number; balance: number;
+    payments?: Array<{ id: string; paymentNo?: string; method: string; amount: number; date: string }>;
+    creditMemos?: Array<{ id: string; invoiceNo: string; total: number; date: string }>;
+  };
   _count?: { lines: number };
   lines?: QuotLine[];
   createdAt: string;
@@ -148,7 +154,7 @@ function LineRow({ index, control, register, watch, setValue, remove, customers:
               {itemResults.map(it => (
                 <div key={it.id} className="px-3 py-2 hover:bg-teal-50 cursor-pointer text-sm" onMouseDown={() => pickItem(it)}>
                   <span className="font-medium">{it.name}</span>
-                  <span className="ml-2 text-gray-400 text-xs">{it.code}</span>
+                  <span className="ml-2 text-gray-400 text-xs font-mono">{it.code}</span>
                 </div>
               ))}
             </div>
@@ -156,6 +162,7 @@ function LineRow({ index, control, register, watch, setValue, remove, customers:
         </div>
         <input type="hidden" {...register(`lines.${index}.itemId`)} />
         <input type="hidden" {...register(`lines.${index}._item`)} />
+        {item && <div className="text-xs font-mono text-gray-400 mt-0.5 pl-0.5">{item.code}</div>}
       </td>
       {/* UoM */}
       <td className="p-1.5">
@@ -380,6 +387,7 @@ function QuotDialog({ open, onClose, existing }: { open: boolean; onClose: () =>
 // ─── View Dialog ──────────────────────────────────────────────────────────────
 
 function QuotViewDialog({ id, onClose }: { id: string; onClose: () => void }) {
+  const navigate = useNavigate();
   const { data: q } = useQuery<Quotation>({ queryKey: ["quotation", id], queryFn: () => api.get(`/quotations/${id}`).then(r => r.data) });
 
   if (!q) return <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center"><div className="bg-white p-8 rounded-xl">Loading…</div></div>;
@@ -399,7 +407,7 @@ function QuotViewDialog({ id, onClose }: { id: string; onClose: () => void }) {
             <div><span className="text-gray-500">Customer: </span><span className="font-medium">{q.customer?.name ?? "Walk-in"}</span></div>
             <div><span className="text-gray-500">Branch: </span><span className="font-medium">{q.branch?.name}</span></div>
             <div><span className="text-gray-500">Valid Until: </span><span className="font-medium">{q.validUntil ? new Date(q.validUntil).toLocaleDateString() : "—"}</span></div>
-            {q.invoiceId && <div><span className="text-gray-500">Invoice: </span><span className="font-medium text-green-600">{q.invoiceId}</span></div>}
+            {q.invoice && <div><span className="text-gray-500">Invoice: </span><span className="font-medium text-green-600 font-mono">{q.invoice.invoiceNo}</span></div>}
             {q.notes && <div className="col-span-2"><span className="text-gray-500">Notes: </span><span>{q.notes}</span></div>}
           </div>
           <table className="w-full text-sm border-collapse">
@@ -434,6 +442,172 @@ function QuotViewDialog({ id, onClose }: { id: string; onClose: () => void }) {
               <div className="flex justify-between font-semibold border-t pt-1"><span>Total</span><span>KSh {q.total.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</span></div>
             </div>
           </div>
+
+          {/* Document Chain */}
+          {q.invoice && (
+            <div className="mt-5 pt-5 border-t border-gray-100">
+              <h3 className="text-xs font-semibold text-gray-500 uppercase mb-3">Document Chain</h3>
+              <div className="flex flex-wrap items-center gap-2 text-xs mb-3">
+                <span className="bg-purple-50 border border-purple-200 text-purple-700 rounded-lg px-3 py-2 font-mono font-semibold">
+                  📄 {q.quotNo}
+                </span>
+                <span className="text-gray-300 font-bold">→</span>
+                <button onClick={() => { onClose(); navigate(`/sales/invoices?open=${q.invoice!.invoiceNo}`); }}
+                  className="bg-blue-50 border border-blue-200 text-blue-700 rounded-lg px-3 py-2 font-mono hover:bg-blue-100 transition text-left">
+                  🧾 Invoice: {q.invoice.invoiceNo}
+                  <span className={`ml-2 px-1.5 py-0.5 rounded-full ${q.invoice.paymentStatus === "PAID" ? "bg-green-100 text-green-700" : "bg-orange-100 text-orange-700"}`}>{q.invoice.paymentStatus}</span>
+                </button>
+                {(q.invoice.payments ?? []).length > 0 && (
+                  <>
+                    <span className="text-gray-300 font-bold">→</span>
+                    <span className="bg-green-50 border border-green-200 text-green-700 rounded-lg px-3 py-2">
+                      💳 {q.invoice.payments!.length} Payment{q.invoice.payments!.length !== 1 ? "s" : ""}
+                      <span className="ml-1 text-green-500">· KSh {q.invoice.paid.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</span>
+                    </span>
+                  </>
+                )}
+                {(q.invoice.creditMemos ?? []).map(cm => (
+                  <span key={cm.id} className="flex items-center gap-2">
+                    <span className="text-gray-300 font-bold">→</span>
+                    <button onClick={() => { onClose(); navigate(`/sales/ar-credit-memos?open=${cm.invoiceNo}`); }}
+                      className="bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 font-mono hover:bg-red-100 transition">
+                      📋 {cm.invoiceNo}
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <div className="grid grid-cols-3 gap-3 text-xs">
+                <div className="bg-gray-50 rounded-lg p-2 text-center">
+                  <p className="text-gray-400 mb-0.5">Invoice Total</p>
+                  <p className="font-semibold text-gray-800">KSh {q.invoice.total.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</p>
+                </div>
+                <div className="bg-green-50 rounded-lg p-2 text-center">
+                  <p className="text-gray-400 mb-0.5">Paid</p>
+                  <p className="font-semibold text-green-700">KSh {q.invoice.paid.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</p>
+                </div>
+                <div className={`rounded-lg p-2 text-center ${q.invoice.balance > 0 ? "bg-red-50" : "bg-gray-50"}`}>
+                  <p className="text-gray-400 mb-0.5">Balance</p>
+                  <p className={`font-semibold ${q.invoice.balance > 0 ? "text-red-700" : "text-gray-500"}`}>KSh {q.invoice.balance.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</p>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Batch Selection Dialog ───────────────────────────────────────────────────
+
+interface StockBatch { id: string; batchNo: string; expiryDate?: string; quantity: number; costPrice: number; }
+
+function BatchSelectDialog({ quot, onConfirm, onClose }: {
+  quot: Quotation;
+  onConfirm: (batchAssignments: Record<string, string>) => void;
+  onClose: () => void;
+}) {
+  const lines = quot.lines ?? [];
+  const itemIds = [...new Set(lines.map(l => l.itemId))];
+
+  const { data: batchMap, isLoading } = useQuery<Record<string, StockBatch[]>>({
+    queryKey: ["item-batches", itemIds.join(","), quot.branchId],
+    queryFn: () => api.get(`/inventory/item-batches?itemIds=${itemIds.join(",")}&branchId=${quot.branchId}`).then(r => r.data),
+    enabled: itemIds.length > 0,
+  });
+
+  // selectedBatch: lineId → batchNo (empty = auto FEFO)
+  const [selected, setSelected] = useState<Record<string, string>>(() => {
+    const init: Record<string, string> = {};
+    // Auto-select shortest expiry (FEFO) for each line
+    return init;
+  });
+
+  // After batches load, auto-select FEFO for each line
+  useEffect(() => {
+    if (!batchMap) return;
+    setSelected(prev => {
+      const next = { ...prev };
+      for (const line of lines) {
+        if (!next[line.id!]) {
+          const batches = batchMap[line.itemId] ?? [];
+          if (batches.length > 0) next[line.id!] = batches[0].batchNo; // already sorted by expiryDate asc
+        }
+      }
+      return next;
+    });
+  }, [batchMap]);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+      <div className="bg-white rounded-xl shadow-2xl w-full max-w-2xl mx-4 max-h-[90vh] flex flex-col">
+        <div className="flex items-center justify-between px-6 py-4 border-b">
+          <div className="flex items-center gap-2">
+            <Layers size={18} className="text-teal-600" />
+            <h2 className="text-lg font-semibold text-gray-800">Select Batches</h2>
+          </div>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
+        </div>
+        <div className="overflow-y-auto flex-1 p-6">
+          {isLoading ? <p className="text-gray-400 text-sm">Loading batches…</p> : (
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-xs text-gray-500 border-b">
+                  <th className="text-left pb-2">Item</th>
+                  <th className="text-right pb-2">Qty</th>
+                  <th className="text-left pb-2 pl-4">Batch</th>
+                  <th className="text-right pb-2">Stock</th>
+                  <th className="text-right pb-2">Expiry</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lines.map(line => {
+                  const batches = batchMap?.[line.itemId] ?? [];
+                  return (
+                    <tr key={line.id} className="border-b border-gray-50">
+                      <td className="py-2">
+                        <p className="font-medium">{line.item?.name}</p>
+                        <p className="text-xs font-mono text-gray-400">{line.item?.code}</p>
+                      </td>
+                      <td className="py-2 text-right text-gray-600">{line.qty}</td>
+                      <td className="py-2 pl-4">
+                        {batches.length === 0 ? (
+                          <span className="text-gray-400 text-xs italic">No batches (auto)</span>
+                        ) : (
+                          <select
+                            className="border border-gray-200 rounded px-2 py-1 text-xs focus:ring-teal-400 focus:outline-none"
+                            value={selected[line.id!] ?? ""}
+                            onChange={e => setSelected(prev => ({ ...prev, [line.id!]: e.target.value }))}
+                          >
+                            {batches.map(b => (
+                              <option key={b.id} value={b.batchNo}>
+                                {b.batchNo} — {b.quantity} available{b.expiryDate ? ` · exp ${new Date(b.expiryDate).toLocaleDateString()}` : ""}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </td>
+                      <td className="py-2 text-right text-gray-600">
+                        {batches.find(b => b.batchNo === selected[line.id!])?.quantity ?? "—"}
+                      </td>
+                      <td className="py-2 text-right text-gray-500 text-xs">
+                        {(() => { const exp = batches.find(b => b.batchNo === selected[line.id!])?.expiryDate; return exp ? new Date(exp).toLocaleDateString() : "—"; })()}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+        <div className="flex justify-end gap-3 px-6 py-4 border-t">
+          <button onClick={onClose} className="px-4 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50">Cancel</button>
+          <button
+            onClick={() => onConfirm(selected)}
+            className="px-5 py-2 rounded-lg bg-teal-600 text-white text-sm font-medium hover:bg-teal-700"
+          >
+            Convert to Invoice
+          </button>
         </div>
       </div>
     </div>
@@ -446,27 +620,49 @@ const STATUSES = ["ALL", "DRAFT", "CONFIRMED", "CONVERTED", "CANCELLED"];
 
 export default function Quotations() {
   const qc = useQueryClient();
+  const [urlParams] = useSearchParams();
+  const openParam = urlParams.get("open") ?? "";
   const [status, setStatus] = useState("ALL");
-  const [search, setSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [search, setSearch] = useState(() => openParam || "");
+  const [debouncedSearch, setDebouncedSearch] = useState(() => openParam || "");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [editItem, setEditItem] = useState<Quotation | undefined>();
   const [viewId, setViewId] = useState<string | undefined>();
+  const [batchQuot, setBatchQuot] = useState<Quotation | undefined>();
+  const [autoOpened, setAutoOpened] = useState(false);
 
   useEffect(() => { const t = setTimeout(() => setDebouncedSearch(search), 300); return () => clearTimeout(t); }, [search]);
 
+  const params = new URLSearchParams();
+  params.set("status", status);
+  if (debouncedSearch) params.set("search", debouncedSearch);
+  if (dateFrom) params.set("dateFrom", dateFrom);
+  if (dateTo) params.set("dateTo", dateTo);
+  params.set("limit", "100");
+
   const { data, isLoading } = useQuery<{ data: Quotation[]; total: number }>({
-    queryKey: ["quotations", status, debouncedSearch],
-    queryFn: () => api.get(`/quotations?status=${status}&search=${debouncedSearch}&limit=100`).then(r => r.data),
+    queryKey: ["quotations", status, debouncedSearch, dateFrom, dateTo],
+    queryFn: () => api.get(`/quotations?${params.toString()}`).then(r => r.data),
   });
+
+  // Auto-open from URL ?open= param
+  useEffect(() => {
+    if (openParam && !autoOpened && data?.data?.length === 1) {
+      setViewId(data.data[0].id);
+      setAutoOpened(true);
+    }
+  }, [openParam, data, autoOpened]);
 
   const confirmQ = useMutation({
     mutationFn: (id: string) => api.post(`/quotations/${id}/confirm`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["quotations"] }),
   });
   const convertQ = useMutation({
-    mutationFn: (id: string) => api.post(`/quotations/${id}/convert`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["quotations"] }),
+    mutationFn: ({ id, batchAssignments }: { id: string; batchAssignments: Record<string, string> }) =>
+      api.post(`/quotations/${id}/convert`, { batchAssignments }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["quotations"] }); setBatchQuot(undefined); },
   });
   const cancelQ = useMutation({
     mutationFn: (id: string) => api.post(`/quotations/${id}/cancel`),
@@ -508,6 +704,10 @@ export default function Quotations() {
           <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
           <input className="pl-8 pr-3 py-1.5 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-teal-400 w-56" placeholder="Search…" value={search} onChange={e => setSearch(e.target.value)} />
         </div>
+        <input type="date" className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400" value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
+        <span className="text-gray-400 text-sm">to</span>
+        <input type="date" className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400" value={dateTo} onChange={e => setDateTo(e.target.value)} />
+        {(dateFrom || dateTo) && <button onClick={() => { setDateFrom(""); setDateTo(""); }} className="text-xs text-gray-400 hover:text-red-500">Clear</button>}
       </div>
 
       {/* Table */}
@@ -553,7 +753,7 @@ export default function Quotations() {
                     )}
                     {q.status === "CONFIRMED" && (
                       <>
-                        <button title="Convert to Invoice" onClick={() => { if (confirm("Convert this quotation to an invoice?")) convertQ.mutate(q.id); }} className="text-gray-400 hover:text-green-700"><ArrowRightCircle size={15} /></button>
+                        <button title="Convert to Invoice" onClick={() => setBatchQuot(q)} className="text-gray-400 hover:text-green-700"><ArrowRightCircle size={15} /></button>
                         <button title="Cancel" onClick={() => { if (confirm("Cancel this quotation?")) cancelQ.mutate(q.id); }} className="text-gray-400 hover:text-red-600"><Ban size={15} /></button>
                       </>
                     )}
@@ -567,6 +767,18 @@ export default function Quotations() {
 
       {showForm && <QuotDialog open={showForm} onClose={() => { setShowForm(false); setEditItem(undefined); }} existing={editItem} />}
       {viewId && <QuotViewDialog id={viewId} onClose={() => setViewId(undefined)} />}
+      {batchQuot && <BatchSelectFullDialog quot={batchQuot} onConfirm={ba => convertQ.mutate({ id: batchQuot.id, batchAssignments: ba })} onClose={() => setBatchQuot(undefined)} />}
     </div>
   );
+}
+
+function BatchSelectFullDialog({ quot, onConfirm, onClose }: { quot: Quotation; onConfirm: (ba: Record<string, string>) => void; onClose: () => void }) {
+  const { data: full, isLoading } = useQuery<Quotation>({
+    queryKey: ["quotation", quot.id],
+    queryFn: () => api.get(`/quotations/${quot.id}`).then(r => r.data),
+  });
+  if (isLoading || !full) {
+    return <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center"><div className="bg-white p-8 rounded-xl text-sm text-gray-500">Loading…</div></div>;
+  }
+  return <BatchSelectDialog quot={full} onConfirm={onConfirm} onClose={onClose} />;
 }

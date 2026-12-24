@@ -6,11 +6,12 @@ import api from "@/lib/api";
 import { useAuthStore } from "@/stores/authStore";
 import { hasPermission } from "@/lib/permissions";
 import UsersSettings from "./settings/Users";
-import { Building2, Smartphone, Receipt, Users, Info } from "lucide-react";
+import { Building2, Smartphone, Receipt, Users, Info, Store } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const TABS = [
   { id: "pharmacy", label: "Pharmacy Info", icon: Building2 },
+  { id: "branch",   label: "Branch",         icon: Store },
   { id: "mpesa",    label: "M-Pesa",         icon: Smartphone },
   { id: "kra",      label: "KRA / ETR",       icon: Receipt },
   { id: "users",    label: "Users",           icon: Users },
@@ -113,6 +114,20 @@ export default function Settings() {
             { key: "phone", label: "Phone", placeholder: "+254..." },
             { key: "address", label: "Address" },
             { key: "county", label: "County" },
+          ]}
+          onSave={saveSettings}
+        />
+      )}
+
+      {tab === "branch" && (
+        <SettingsSection
+          title="Branch Info"
+          keys={["phone", "email", "branch_mpesa_till", "address"]}
+          fields={[
+            { key: "phone", label: "Phone Number", placeholder: "+254 712 345 678" },
+            { key: "email", label: "Email Address", placeholder: "pharmacy@example.com" },
+            { key: "branch_mpesa_till", label: "M-Pesa Till Number", placeholder: "123456" },
+            { key: "address", label: "Physical Location / Address" },
           ]}
           onSave={saveSettings}
         />

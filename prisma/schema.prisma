@@ -530,6 +530,10 @@ model SupplierInvoice {
   paid          Float                 @default(0)
   balance       Float                 @default(0)
   notes         String?
+  type          String                @default("INVOICE")
+  baseSIId      String?
+  baseSI        SupplierInvoice?      @relation("APCreditMemos", fields: [baseSIId], references: [id])
+  apCreditMemos SupplierInvoice[]     @relation("APCreditMemos")
   items         SupplierInvoiceItem[]
   createdAt     DateTime              @default(now())
   updatedAt     DateTime              @updatedAt
@@ -580,6 +584,10 @@ model Invoice {
   balance        Float            @default(0)
   notes          String?
   quotationId    String?
+  type           String   @default("INVOICE")
+  baseInvoiceId  String?
+  baseInvoice    Invoice? @relation("InvoiceCreditMemos", fields: [baseInvoiceId], references: [id])
+  creditMemos    Invoice[] @relation("InvoiceCreditMemos")
   items          InvoiceItem[]
   payments       Payment[]
   etrSubmission  EtrSubmission?
