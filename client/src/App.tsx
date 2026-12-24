@@ -25,6 +25,7 @@ import Invoices from "@/pages/sales/Invoices";
 import CashierPage from "@/pages/cashier/CashierPage";
 import DailySales from "@/pages/reports/DailySales";
 import SalesHistory from "@/pages/reports/SalesHistory";
+import PurchasesReport from "@/pages/reports/PurchasesReport";
 import Settings from "@/pages/Settings";
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 30000 } } });
@@ -73,6 +74,7 @@ export default function App() {
                     <Route path="cashier" element={<CashierPage />} />
                     <Route path="reports/daily" element={<DailySales />} />
                     <Route path="reports/sales" element={<SalesHistory />} />
+                    <Route path="reports/purchases" element={<PurchasesReport />} />
                     <Route path="settings" element={<Settings />} />
                   </Routes>
                 </Layout>

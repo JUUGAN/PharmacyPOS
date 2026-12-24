@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MediFlow POS — Installation Guide</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f8fafc; color: #1e293b; }
+  .header { background: linear-gradient(135deg, #1E3A5F 0%, #0CB5A5 100%); color: white; padding: 48px 0; text-align: center; }
+  .header h1 { font-size: 2rem; font-weight: 700; letter-spacing: -0.5px; }
+  .header p { margin-top: 8px; opacity: 0.85; font-size: 1rem; }
+  .logo { font-size: 2.5rem; margin-bottom: 12px; }
+  .container { max-width: 860px; margin: 0 auto; padding: 40px 24px 80px; }
+  .section { background: white; border-radius: 12px; border: 1px solid #e2e8f0; padding: 28px 32px; margin-bottom: 24px; }
+  .section h2 { font-size: 1.1rem; font-weight: 700; color: #0CB5A5; margin-bottom: 20px; display: flex; align-items: center; gap: 10px; }
+  .step { display: flex; gap: 16px; margin-bottom: 20px; }
+  .step:last-child { margin-bottom: 0; }
+  .step-num { flex-shrink: 0; width: 32px; height: 32px; background: #0CB5A5; color: white; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 0.85rem; }
+  .step-body h3 { font-size: 0.95rem; font-weight: 600; margin-bottom: 6px; }
+  .step-body p { font-size: 0.875rem; color: #475569; line-height: 1.6; }
+  .step-body a { color: #0CB5A5; }
+  code { background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 4px; padding: 2px 7px; font-family: "Courier New", monospace; font-size: 0.82rem; color: #be185d; }
+  pre { background: #1e293b; color: #e2e8f0; border-radius: 8px; padding: 16px 20px; font-size: 0.82rem; font-family: "Courier New", monospace; margin: 10px 0; overflow-x: auto; line-height: 1.6; }
+  pre .comment { color: #64748b; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
+  .badge-blue { background: #dbeafe; color: #1d4ed8; }
+  .badge-green { background: #dcfce7; color: #15803d; }
+  .badge-yellow { background: #fef9c3; color: #854d0e; }
+  .info-box { background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 14px 18px; font-size: 0.875rem; color: #15803d; margin-top: 12px; }
+  .warn-box { background: #fff7ed; border: 1px solid #fed7aa; border-radius: 8px; padding: 14px 18px; font-size: 0.875rem; color: #9a3412; margin-top: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.875rem; margin-top: 12px; }
+  th { background: #f8fafc; border: 1px solid #e2e8f0; padding: 10px 14px; text-align: left; font-weight: 600; color: #475569; }
+  td { border: 1px solid #e2e8f0; padding: 10px 14px; }
+  tr:nth-child(even) td { background: #f8fafc; }
+  .req-ok { color: #15803d; font-weight: 600; }
+  .toc { list-style: none; }
+  .toc li { margin-bottom: 8px; }
+  .toc a { color: #0CB5A5; text-decoration: none; font-size: 0.9rem; }
+  .toc a:hover { text-decoration: underline; }
+  h2 .num { background: #0CB5A5; color: white; width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 700; }
+  .footer { text-align: center; color: #94a3b8; font-size: 0.8rem; margin-top: 48px; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="logo">💊</div>
+  <h1><span style="color:#7fe8e0">Medi</span>Flow Pharmacy POS</h1>
+  <p>Installation &amp; Setup Guide — v1.0</p>
+</div>
+
+<div class="container">
+
+  <!-- Requirements -->
+  <div class="section" id="requirements">
+    <h2><span class="num">1</span> System Requirements</h2>
+    <table>
+      <thead><tr><th>Requirement</th><th>Minimum</th><th>Recommended</th></tr></thead>
+      <tbody>
+        <tr><td>Operating System</td><td>Windows 10</td><td class="req-ok">Windows 10 / 11</td></tr>
+        <tr><td>RAM</td><td>4 GB</td><td class="req-ok">8 GB</td></tr>
+        <tr><td>Disk Space</td><td>1 GB free</td><td class="req-ok">5 GB free</td></tr>
+        <tr><td>Node.js</td><td>v20 LTS</td><td class="req-ok">v22 LTS</td></tr>
+        <tr><td>Browser</td><td>Chrome / Edge</td><td class="req-ok">Google Chrome</td></tr>
+        <tr><td>Internet</td><td>Required for setup only</td><td class="req-ok">Not needed after setup</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Step 1: Node.js -->
+  <div class="section" id="nodejs">
+    <h2><span class="num">2</span> Install Node.js</h2>
+
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-body">
+        <h3>Download Node.js</h3>
+        <p>Open your browser and go to: <a href="https://nodejs.org" target="_blank">https://nodejs.org</a></p>
+        <p style="margin-top:6px">Click the <strong>"LTS"</strong> button (Long-Term Support). The download starts automatically.</p>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-body">
+        <h3>Run the Installer</h3>
+        <p>Open the downloaded <code>.msi</code> file. Click <strong>Next</strong> on each screen, leave all defaults, and click <strong>Install</strong>.</p>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="step-num">3</div>
+      <div class="step-body">
+        <h3>Verify Installation</h3>
+        <p>Open <strong>PowerShell</strong> (press <code>Win + X</code> → "Windows PowerShell") and type:</p>
+        <pre>node --version</pre>
+        <p>You should see something like <code>v22.x.x</code>. If you do, Node.js is ready.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Step 2: Extract -->
+  <div class="section" id="extract">
+    <h2><span class="num">3</span> Extract the Application</h2>
+
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-body">
+        <h3>Copy the ZIP file</h3>
+        <p>Copy <code>MediFlow-POS.zip</code> from the USB drive or shared folder to <code>C:\</code> (the root of the C drive).</p>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-body">
+        <h3>Extract</h3>
+        <p>Right-click <code>MediFlow-POS.zip</code> → <strong>Extract All…</strong> → Set destination to <code>C:\PharmacyPOS</code> → Click <strong>Extract</strong>.</p>
+      </div>
+    </div>
+
+    <div class="info-box">
+      ✅ After extraction you should see the folder <code>C:\PharmacyPOS</code> containing folders like <code>client\</code>, <code>server\</code>, <code>prisma\</code>, and <code>deploy\</code>.
+    </div>
+  </div>
+
+  <!-- Step 3: Run Setup -->
+  <div class="section" id="setup">
+    <h2><span class="num">4</span> Run the Setup Script</h2>
+
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-body">
+        <h3>Open PowerShell as Administrator</h3>
+        <p>Press <code>Win + X</code> → click <strong>"Windows PowerShell (Admin)"</strong> or <strong>"Terminal (Admin)"</strong>.</p>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-body">
+        <h3>Allow Script Execution (one-time)</h3>
+        <pre>Set-ExecutionPolicy RemoteSigned -Scope CurrentUser</pre>
+        <p>Type <strong>Y</strong> and press Enter when prompted.</p>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="step-num">3</div>
+      <div class="step-body">
+        <h3>Run the Setup Script</h3>
+        <pre>& "C:\PharmacyPOS\deploy\setup.ps1"</pre>
+        <p>The script will install all dependencies, build the app, set up the database, and create a Desktop shortcut. <strong>This may take 3–5 minutes</strong> depending on internet speed.</p>
+      </div>
+    </div>
+
+    <div class="warn-box">
+      ⚠️ The computer must be connected to the internet during setup so npm can download packages.
+    </div>
+  </div>
+
+  <!-- Step 4: First Login -->
+  <div class="section" id="login">
+    <h2><span class="num">5</span> First Login &amp; Configuration</h2>
+
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-body">
+        <h3>Start the Application</h3>
+        <p>Double-click <strong>"MediFlow POS"</strong> on the Desktop, or run:</p>
+        <pre>& "C:\PharmacyPOS\start-all.ps1"</pre>
+        <p>Your browser will open automatically at <code>http://localhost:3001</code>.</p>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-body">
+        <h3>Log In</h3>
+        <p>Use the default credentials:</p>
+        <table>
+          <tr><th>Field</th><th>Value</th></tr>
+          <tr><td>Username</td><td><code>admin</code></td></tr>
+          <tr><td>Password</td><td><code>admin123</code></td></tr>
+        </table>
+        <div class="warn-box" style="margin-top:10px">⚠️ Change the admin password immediately after first login via <strong>Settings → Users</strong>.</div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="step-num">3</div>
+      <div class="step-body">
+        <h3>Initial Configuration</h3>
+        <p>Complete these steps in order:</p>
+        <ol style="margin-top:8px; padding-left:20px; font-size:0.875rem; color:#475569; line-height:2">
+          <li>Go to <strong>Masters → Branches</strong> — set up your pharmacy branch(es)</li>
+          <li>Go to <strong>Masters → Business Partners</strong> — add your suppliers</li>
+          <li>Go to <strong>Masters → Items / Drugs</strong> — add your drug catalogue</li>
+          <li>Go to <strong>Inventory → Goods Receipt</strong> — post your opening stock</li>
+          <li>Go to <strong>Settings → Users</strong> — create cashier and pharmacist accounts</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+
+  <!-- Daily Use -->
+  <div class="section" id="daily">
+    <h2><span class="num">6</span> Daily Use</h2>
+    <table>
+      <thead><tr><th>Task</th><th>Where to go</th></tr></thead>
+      <tbody>
+        <tr><td>Sell items (POS)</td><td>Sidebar → <strong>POS</strong></td></tr>
+        <tr><td>Open / close cashier till</td><td>Sidebar → <strong>Cashier</strong></td></tr>
+        <tr><td>Record supplier delivery</td><td>Purchasing → <strong>Goods Received (GRN)</strong></td></tr>
+        <tr><td>Create LPO to supplier</td><td>Purchasing → <strong>Purchase Orders (LPO)</strong></td></tr>
+        <tr><td>Post supplier invoice</td><td>Purchasing → <strong>Supplier Invoices</strong></td></tr>
+        <tr><td>Check stock levels</td><td>Inventory → <strong>Stock Overview</strong></td></tr>
+        <tr><td>Check expiring items</td><td>Inventory → <strong>Expiry Alerts</strong></td></tr>
+        <tr><td>Daily sales summary</td><td>Reports → <strong>Daily Sales</strong></td></tr>
+        <tr><td>Purchases summary</td><td>Reports → <strong>Purchases Report</strong></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Backup -->
+  <div class="section" id="backup">
+    <h2><span class="num">7</span> Data Backup</h2>
+    <p style="font-size:0.875rem; color:#475569; margin-bottom:12px">The entire database is a single file. Back it up daily:</p>
+
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-body">
+        <h3>Manual Backup</h3>
+        <p>Copy <code>C:\PharmacyPOS\prisma\pharmacy.db</code> to a USB drive or cloud folder.</p>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-body">
+        <h3>Automated Daily Backup (optional)</h3>
+        <p>Open PowerShell as Admin and run:</p>
+        <pre><span class="comment"># Creates a scheduled task that backs up the DB every day at 11 PM</span>
+$action = New-ScheduledTaskAction -Execute "powershell.exe" `
+  -Argument '-Command "Copy-Item C:\PharmacyPOS\prisma\pharmacy.db C:\PharmacyPOS\prisma\backup-$(Get-Date -f yyyyMMdd).db"'
+$trigger = New-ScheduledTaskTrigger -Daily -At "23:00"
+Register-ScheduledTask -TaskName "MediFlowBackup" -Action $action -Trigger $trigger -RunLevel Highest -Force</pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Troubleshooting -->
+  <div class="section" id="trouble">
+    <h2><span class="num">8</span> Troubleshooting</h2>
+    <table>
+      <thead><tr><th>Problem</th><th>Solution</th></tr></thead>
+      <tbody>
+        <tr><td>Browser shows "This site can't be reached"</td><td>Wait 10 seconds after starting, then refresh. If still fails, run <code>start-all.ps1</code> again.</td></tr>
+        <tr><td>"node is not recognized" during setup</td><td>Restart PowerShell after installing Node.js and try again.</td></tr>
+        <tr><td>Setup script fails at npm install</td><td>Check internet connection. Run setup again — it is safe to re-run.</td></tr>
+        <tr><td>Can't log in after setup</td><td>Open PowerShell in <code>C:\PharmacyPOS\server</code> and run: <code>npx ts-node src/seed.ts</code></td></tr>
+        <tr><td>Server closes when laptop goes to sleep</td><td>Go to Power Settings → set "Sleep" to <strong>Never</strong> while plugged in.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="footer">
+    <p>MediFlow Pharmacy POS · Developed by Rangechem Ltd · Support: nelson.murigu@rangechem.co.ke</p>
+    <p style="margin-top:4px">Version 1.0 · December 2026</p>
+  </div>
+
+</div>
+</body>
+</html>

@@ -15,6 +15,7 @@ import cashier from "./cashier";
 import mpesa from "./mpesa";
 import etr from "./etr";
 import supplierInvoices from "./supplierInvoices";
+import reports from "./reports";
 import prisma from "../lib/prisma";
 
 const router = Router();
@@ -57,5 +58,6 @@ router.use("/cashier", cashier);
 router.use("/mpesa", mpesa);
 router.use("/etr", etr);
 router.use("/supplier-invoices", supplierInvoices);
+router.use("/reports", reports);
 
 export default router;
