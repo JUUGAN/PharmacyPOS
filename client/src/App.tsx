@@ -31,6 +31,7 @@ import DailySales from "@/pages/reports/DailySales";
 import SalesHistory from "@/pages/reports/SalesHistory";
 import PurchasesReport from "@/pages/reports/PurchasesReport";
 import Settings from "@/pages/Settings";
+import DataImport from "@/pages/admin/DataImport";
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 30000 } } });
 
@@ -84,6 +85,7 @@ export default function App() {
                     <Route path="reports/sales" element={<SalesHistory />} />
                     <Route path="reports/purchases" element={<PurchasesReport />} />
                     <Route path="settings" element={<Settings />} />
+                    <Route path="admin/import" element={<DataImport />} />
                   </Routes>
                 </Layout>
               </ProtectedRoute>

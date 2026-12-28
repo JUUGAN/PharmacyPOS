@@ -17,6 +17,7 @@ import etr from "./etr";
 import supplierInvoices from "./supplierInvoices";
 import reports from "./reports";
 import creditMemos from "./creditMemos";
+import dataImport from "./dataImport";
 import prisma from "../lib/prisma";
 
 const router = Router();
@@ -61,5 +62,6 @@ router.use("/etr", etr);
 router.use("/supplier-invoices", supplierInvoices);
 router.use("/reports", reports);
 router.use("/credit-memos", creditMemos);
+router.use("/import", dataImport);
 
 export default router;
