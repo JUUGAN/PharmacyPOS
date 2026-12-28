@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Eye, Send, XCircle, FileText, ChevronLeft } from "lucide-react";
+import { DatePicker } from "../../components/ui/DatePicker";
 import { useNavigate } from "react-router-dom";
 import api from "../../lib/api";
 import { DocLine, APLineRow, AddItemRow, DocSummaryBar, computeTotals } from "../../components/DocLineRow";
@@ -161,8 +162,7 @@ function POEditor({ onClose }: { onClose: () => void }) {
           )}
           <div className="col-span-3">
             <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Expected By</label>
-            <input type="date" value={expectedDate} onChange={e => setExpectedDate(e.target.value)}
-              className="w-full border border-gray-200 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400" />
+            <DatePicker value={expectedDate} onChange={setExpectedDate} className="w-full" />
           </div>
           <div className="col-span-9">
             <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Remarks</label>

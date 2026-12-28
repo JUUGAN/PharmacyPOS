@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { Plus, Search, X, Eye, FileText, CheckCircle, Ban, ArrowRightCircle, Layers, ChevronLeft } from "lucide-react";
+import { DatePicker } from "../../components/ui/DatePicker";
 import api from "../../lib/api";
 import { DocLine, ARLineRow, AR_COLS, AddItemRow, DocSummaryBar, computeTotals } from "../../components/DocLineRow";
 import { DateRangeFilter } from "../../components/DateRangeFilter";
@@ -205,8 +206,7 @@ function QuotEditor({ existing, onClose }: { existing?: Quotation; onClose: () =
 
           <div className="col-span-3">
             <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Valid Until</label>
-            <input type="date" value={validUntil} onChange={e => setValidUntil(e.target.value)}
-              className="w-full border border-gray-200 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400" />
+            <DatePicker value={validUntil} onChange={setValidUntil} className="w-full" />
           </div>
 
           <div className="col-span-9">

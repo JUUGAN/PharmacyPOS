@@ -10,6 +10,7 @@ import {
   TableRow, TableHead, TableCell, Badge, EmptyState, Spinner, useToast,
 } from "@/components/ui";
 import api from "@/lib/api";
+import { DatePicker } from "@/components/ui/DatePicker";
 import type { Item, ItemCategory, UOM, TaxGroup } from "@/lib/api";
 import { useForm, useFieldArray } from "react-hook-form";
 import { fmt } from "@/lib/utils";
@@ -86,13 +87,11 @@ function StockAuditModal({ item, onClose }: { item: { id: string; code: string; 
         <div className="flex gap-3 items-end">
           <div className="flex flex-col gap-1">
             <span className="text-xs text-muted-foreground">From</span>
-            <input type="date" value={dateFrom} onChange={e => { setDateFrom(e.target.value); setPage(1); }}
-              className="border rounded-md px-2 py-1.5 text-sm h-9 focus:outline-none focus:ring-1 focus:ring-primary" />
+            <DatePicker value={dateFrom} onChange={v => { setDateFrom(v); setPage(1); }} />
           </div>
           <div className="flex flex-col gap-1">
             <span className="text-xs text-muted-foreground">To</span>
-            <input type="date" value={dateTo} onChange={e => { setDateTo(e.target.value); setPage(1); }}
-              className="border rounded-md px-2 py-1.5 text-sm h-9 focus:outline-none focus:ring-1 focus:ring-primary" />
+            <DatePicker value={dateTo} onChange={v => { setDateTo(v); setPage(1); }} />
           </div>
           {(dateFrom || dateTo) && (
             <button onClick={() => { setDateFrom(""); setDateTo(""); setPage(1); }} className="text-xs text-muted-foreground hover:text-foreground h-9 px-2 border rounded-md">Clear</button>

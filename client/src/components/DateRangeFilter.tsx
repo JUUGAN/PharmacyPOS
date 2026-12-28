@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { DatePicker } from "./ui/DatePicker";
 
 function todayStr() { return new Date().toISOString().slice(0, 10); }
 function firstOfMonth() { const d = new Date(); d.setDate(1); return d.toISOString().slice(0, 10); }
@@ -32,20 +33,18 @@ export function DateRangeFilter({
       <div className="flex items-end gap-2 flex-wrap">
         <div>
           <p className="text-xs text-gray-500 mb-1">From date</p>
-          <input
-            type="date"
+          <DatePicker
             value={pendFrom}
-            onChange={e => setPendFrom(e.target.value)}
-            className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400"
+            onChange={setPendFrom}
+            className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm"
           />
         </div>
         <div>
           <p className="text-xs text-gray-500 mb-1">To date</p>
-          <input
-            type="date"
+          <DatePicker
             value={pendTo}
-            onChange={e => setPendTo(e.target.value)}
-            className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400"
+            onChange={setPendTo}
+            className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm"
           />
         </div>
         <button

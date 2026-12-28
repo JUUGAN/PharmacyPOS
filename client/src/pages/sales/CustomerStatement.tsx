@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Printer, AlertTriangle } from "lucide-react";
+import { DatePicker } from "../../components/ui/DatePicker";
 import api from "../../lib/api";
 
 function fmt(n: number) { return n.toLocaleString("en-KE", { minimumFractionDigits: 2 }); }
@@ -87,13 +88,11 @@ ${customer.phone ? `<p>Phone: ${customer.phone}</p>` : ""}
         </div>
         <div>
           <label className="block text-xs font-medium text-gray-600 mb-1">From</label>
-          <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)}
-            className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400" />
+          <DatePicker value={dateFrom} onChange={setDateFrom} />
         </div>
         <div>
           <label className="block text-xs font-medium text-gray-600 mb-1">To</label>
-          <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)}
-            className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400" />
+          <DatePicker value={dateTo} onChange={setDateTo} />
         </div>
         <button onClick={() => setFetchTrigger(t => t + 1)} disabled={!customerId}
           className="px-5 py-2 bg-teal-600 text-white text-sm font-medium rounded-lg hover:bg-teal-700 disabled:opacity-40">

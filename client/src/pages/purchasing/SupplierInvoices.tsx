@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { DateRangeFilter } from "../../components/DateRangeFilter";
 import { Plus, Eye, CheckCircle, FileText, ChevronLeft } from "lucide-react";
+import { DatePicker } from "../../components/ui/DatePicker";
 import api from "../../lib/api";
 import { DocLine, APLineRow, AddItemRow, DocSummaryBar, computeTotals } from "../../components/DocLineRow";
 
@@ -180,13 +181,11 @@ function SIEditor({ onClose, initialPoId }: { onClose: () => void; initialPoId?:
           </div>
           <div className="col-span-2">
             <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Invoice Date</label>
-            <input type="date" value={date} onChange={e => setDate(e.target.value)}
-              className="w-full border border-gray-200 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-orange-400" />
+            <DatePicker value={date} onChange={setDate} className="w-full" />
           </div>
           <div className="col-span-2">
             <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Due Date</label>
-            <input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)}
-              className="w-full border border-gray-200 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-orange-400" />
+            <DatePicker value={dueDate} onChange={setDueDate} className="w-full" />
           </div>
           <div className="col-span-5">
             <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Remarks</label>

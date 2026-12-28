@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Plus, Trash2, Package } from "lucide-react";
+import { DatePicker } from "@/components/ui/DatePicker";
 import { Button, Input, Select, Field, useToast, Spinner } from "@/components/ui";
 import api from "@/lib/api";
 import type { Branch } from "@/lib/api";
@@ -271,15 +272,15 @@ export default function GoodsReceipt() {
                       value={line.batchNo}
                       onChange={e => updateLine(i, { batchNo: e.target.value })}
                     />
-                    <Input
-                      type="date" placeholder="Expiry Date"
+                    <DatePicker
+                      placeholder="Expiry Date"
                       value={line.expiryDate}
-                      onChange={e => updateLine(i, { expiryDate: e.target.value })}
+                      onChange={v => updateLine(i, { expiryDate: v })}
                     />
-                    <Input
-                      type="date" placeholder="Mfg. Date"
+                    <DatePicker
+                      placeholder="Mfg. Date"
                       value={line.mfgDate}
-                      onChange={e => updateLine(i, { mfgDate: e.target.value })}
+                      onChange={v => updateLine(i, { mfgDate: v })}
                     />
                   </div>
                 )}

@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { Trash2, Search } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import api from "../lib/api";
+import { DatePicker } from "./ui/DatePicker";
 
 // ─── Shared DocLine type ──────────────────────────────────────────────────────
 
@@ -186,8 +187,7 @@ export function APLineRow({ lineNum, line, onUpdate, onRemove, showBatch = false
               className="w-24 border border-gray-200 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400" placeholder="Batch" />
           </td>
           <td className="px-2 py-2">
-            <input type="date" value={line.expiryDate ?? ""} onChange={e => onUpdate({ ...line, expiryDate: e.target.value })}
-              className="w-32 border border-gray-200 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400" />
+            <DatePicker value={line.expiryDate ?? ""} onChange={v => onUpdate({ ...line, expiryDate: v })} className="w-32 text-xs" />
           </td>
         </>
       )}

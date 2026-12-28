@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, CheckCircle, Truck, Trash2, FileText } from "lucide-react";
+import { DatePicker } from "../../components/ui/DatePicker";
 import { Button, Input, Select, Field, Dialog, Table, TableHeader, TableBody, TableRow, TableHead, TableCell, Badge, EmptyState, Spinner, useToast } from "@/components/ui";
 import api from "@/lib/api";
 import type { BusinessPartner, Branch } from "@/lib/api";
@@ -144,7 +145,7 @@ function GRNForm({ onClose, onCreated }: GRNFormProps) {
       </div>
       <div className="grid grid-cols-2 gap-4">
         <Field label="Supplier Invoice Ref"><Input value={invoiceRef} onChange={e => setInvoiceRef(e.target.value)} placeholder="INV-001" /></Field>
-        <Field label="Date"><Input value={date} onChange={e => setDate(e.target.value)} type="date" /></Field>
+        <Field label="Date"><DatePicker value={date} onChange={setDate} /></Field>
       </div>
 
       {/* Items */}
@@ -189,8 +190,8 @@ function GRNForm({ onClose, onCreated }: GRNFormProps) {
               {line.isBatchManaged && (
                 <div className="grid grid-cols-3 gap-2">
                   <Input placeholder="Batch No." value={line.batchNo} onChange={e => updateLine(i, { batchNo: e.target.value })} />
-                  <Input type="date" placeholder="Expiry" value={line.expiryDate} onChange={e => updateLine(i, { expiryDate: e.target.value })} />
-                  <Input type="date" placeholder="Mfg. Date" value={line.mfgDate} onChange={e => updateLine(i, { mfgDate: e.target.value })} />
+                  <DatePicker value={line.expiryDate} onChange={v => updateLine(i, { expiryDate: v })} placeholder="Expiry" />
+                  <DatePicker value={line.mfgDate} onChange={v => updateLine(i, { mfgDate: v })} placeholder="Mfg. Date" />
                 </div>
               )}
             </div>

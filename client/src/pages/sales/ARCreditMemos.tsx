@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, X, Search, ChevronDown, ChevronRight, FileText, Eye, Printer } from "lucide-react";
+import { DatePicker } from "../../components/ui/DatePicker";
 import api from "../../lib/api";
 import { DateRangeFilter } from "../../components/DateRangeFilter";
 
@@ -162,11 +163,11 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-500 mb-1">Date From</label>
-              <input type="date" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
+              <DatePicker value={dateFrom} onChange={setDateFrom} className="w-full" />
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-500 mb-1">Date To</label>
-              <input type="date" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" value={dateTo} onChange={e => setDateTo(e.target.value)} />
+              <DatePicker value={dateTo} onChange={setDateTo} className="w-full" />
             </div>
           </div>
 
