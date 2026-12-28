@@ -82,9 +82,11 @@ router.delete("/entries/:id", async (req, res) => {
 });
 
 // Get open invoices (POSTED + UNPAID/PARTIAL) for cashier
-router.get("/open-invoices", async (_req, res) => {
+router.get("/open-invoices", async (req, res) => {
+  const { dateFrom, dateTo } = req.query as Record<string, string>;
+  const dateFilter = (dateFrom || dateTo) ? { date: { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) } } : {};
   const invoices = await prisma.invoice.findMany({
-    where: { status: "POSTED", paymentStatus: { in: ["UNPAID", "PARTIAL"] } },
+    where: { status: "POSTED", paymentStatus: { in: ["UNPAID", "PARTIAL"] }, ...dateFilter },
     orderBy: { date: "asc" },
     include: {
       customer: { select: { name: true, code: true } },
