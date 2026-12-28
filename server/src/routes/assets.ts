@@ -4,21 +4,29 @@ import prisma from "../lib/prisma";
 const router = Router();
 
 router.get("/", async (req, res) => {
-  const { status, category } = req.query as Record<string, string>;
-  const assets = await prisma.asset.findMany({
-    where: {
-      ...(status ? { status } : {}),
-      ...(category ? { category } : {}),
-    },
-    orderBy: { code: "asc" },
-  });
-  res.json(assets);
+  try {
+    const { status, category } = req.query as Record<string, string>;
+    const assets = await prisma.asset.findMany({
+      where: {
+        ...(status ? { status } : {}),
+        ...(category ? { category } : {}),
+      },
+      orderBy: { code: "asc" },
+    });
+    res.json(assets);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 router.get("/:id", async (req, res) => {
-  const asset = await prisma.asset.findUnique({ where: { id: req.params.id } });
-  if (!asset) return res.status(404).json({ error: "Not found" });
-  res.json(asset);
+  try {
+    const asset = await prisma.asset.findUnique({ where: { id: req.params.id } });
+    if (!asset) return res.status(404).json({ error: "Not found" });
+    res.json(asset);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 router.post("/", async (req, res) => {

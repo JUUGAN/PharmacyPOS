@@ -196,6 +196,7 @@ router.get("/stock-audit", async (req, res) => {
 
 // ─── General Ledger ───────────────────────────────────────────────────────────
 router.get("/general-ledger", async (req, res) => {
+  try {
   const { dateFrom, dateTo, accountId } = req.query as Record<string, string>;
   if (!dateFrom) return res.status(400).json({ error: "dateFrom is required" });
 
@@ -203,11 +204,11 @@ router.get("/general-ledger", async (req, res) => {
   const to = dateTo ? new Date(new Date(dateTo).setHours(23, 59, 59, 999)) : new Date();
   const dateFilter = { gte: from, lte: to };
 
-  const accountWhere = accountId ? { id: accountId } : {};
+  const accountWhere: any = accountId ? { id: accountId } : {};
 
   const [accounts, openingLines] = await Promise.all([
     prisma.account.findMany({
-      where: { isActive: true, ...accountWhere },
+      where: { ...accountWhere },
       include: {
         journalLines: {
           where: { entry: { date: dateFilter } },
@@ -257,6 +258,9 @@ router.get("/general-ledger", async (req, res) => {
     });
 
   res.json({ result, dateFrom, dateTo });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 export default router;
