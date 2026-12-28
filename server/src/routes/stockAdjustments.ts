@@ -156,7 +156,7 @@ router.post("/", async (req, res) => {
         data: {
           type: "ADJUSTMENT", itemId: item.itemId, warehouseId: item.warehouseId,
           quantity: signedQty, reference: adjNo, notes: data.reason,
-          batchNo: item.batchNo, userId: req.user?.id,
+          batchNo: item.batchNo, userId: req.user?.userId,
         },
       });
     }
@@ -237,9 +237,9 @@ router.post("/counts/:id/post", async (req, res) => {
 
   const adjNo = await nextAdjNo();
   const userId = (req as any).user?.userId;
+  const variances = stockCount.items.filter(i => i.countedQty !== null && i.variance !== 0);
 
   await prisma.$transaction(async tx => {
-    const variances = stockCount.items.filter(i => i.countedQty !== null && i.variance !== 0);
 
     if (variances.length > 0) {
       await tx.stockAdjustment.create({

@@ -172,13 +172,13 @@ router.get("/:id/movements", async (req, res) => {
 
 router.post("/", async (req, res) => {
   const data = ItemSchema.parse(req.body);
-  const item = await prisma.item.create({ data });
+  const item = await prisma.item.create({ data: { ...data, purchaseUomQty: data.purchaseUomQty ?? undefined } as any });
   res.status(201).json(item);
 });
 
 router.put("/:id", async (req, res) => {
   const data = ItemSchema.partial().parse(req.body);
-  const item = await prisma.item.update({ where: { id: req.params.id }, data });
+  const item = await prisma.item.update({ where: { id: req.params.id as string }, data: data as any });
   res.json(item);
 });
 

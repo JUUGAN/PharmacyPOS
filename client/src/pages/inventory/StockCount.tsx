@@ -21,10 +21,10 @@ export default function StockCount() {
     mutationFn: (id: string) => api.post(`/stock-adjustments/counts/${id}/post`),
     onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: ["stock-counts"] });
-      toast({ title: "Stock count posted — variances adjusted" });
+      toast("Stock count posted — variances adjusted");
       if (countSheet?.id === id) setCountSheet(null);
     },
-    onError: (e: any) => toast({ title: e.message, variant: "destructive" }),
+    onError: (e: any) => toast(e.message, "error"),
   });
 
   return (
@@ -94,7 +94,7 @@ function NewCountForm({ onClose, onSaved }: { onClose: () => void; onSaved: () =
   const { register, handleSubmit, formState: { isSubmitting } } = useForm({ defaultValues: { branchId: "", notes: "" } });
 
   const onSubmit = async (data: any) => {
-    if (!data.branchId) { toast({ title: "Select a branch", variant: "destructive" }); return; }
+    if (!data.branchId) { toast("Select a branch", "error"); return; }
     const batches: StockBatch[] = (stock ?? []).filter((b: StockBatch) => b.quantity > 0);
     const items = batches.map((b: StockBatch) => ({
       itemId: b.itemId,
@@ -102,12 +102,12 @@ function NewCountForm({ onClose, onSaved }: { onClose: () => void; onSaved: () =
       batchNo: b.batchNo,
       systemQty: b.quantity,
     }));
-    if (items.length === 0) { toast({ title: "No stock found to count", variant: "destructive" }); return; }
+    if (items.length === 0) { toast("No stock found to count", "error"); return; }
     try {
       await api.post("/stock-adjustments/counts", { ...data, items });
-      toast({ title: `Count sheet created with ${items.length} batches` });
+      toast(`Count sheet created with ${items.length} batches`);
       onSaved();
-    } catch (e: any) { toast({ title: e.message, variant: "destructive" }); }
+    } catch (e: any) { toast(e.message, "error"); }
   };
 
   return (
@@ -143,7 +143,7 @@ function CountSheetView({ count, onClose, onPost }: { count: SCType; onClose: ()
     try {
       await api.put(`/stock-adjustments/counts/${count.id}/items/${itemId}`, { countedQty });
       setLocalItems(prev => prev!.map(i => i.id === itemId ? { ...i, countedQty, variance: countedQty - i.systemQty } : i));
-    } catch (e: any) { toast({ title: e.message, variant: "destructive" }); }
+    } catch (e: any) { toast(e.message, "error"); }
   };
 
   const variances = (localItems ?? []).filter(i => i.countedQty !== undefined && i.variance !== 0);

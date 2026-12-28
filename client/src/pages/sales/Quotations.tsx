@@ -84,7 +84,7 @@ function StatusBadge({ status }: { status: string }) {
 
 // ─── Line row component ───────────────────────────────────────────────────────
 
-function LineRow({ index, control, register, watch, setValue, remove, customers: _c }: any) {
+function LineRow({ index, control, register, watch, setValue, remove, customers: _c, onItemPicked }: any) {
   const item: Item | undefined = watch(`lines.${index}._item`);
   const uomId = watch(`lines.${index}.uomId`);
   const qty = watch(`lines.${index}.qty`) || 1;
@@ -135,6 +135,7 @@ function LineRow({ index, control, register, watch, setValue, remove, customers:
     setValue(`lines.${index}.taxRate`, it.taxGroup?.rate ?? 0);
     setItemSearch(it.name);
     setShowItemDrop(false);
+    onItemPicked?.();
   }
 
   return (
@@ -270,7 +271,7 @@ function QuotDialog({ open, onClose, existing }: { open: boolean; onClose: () =>
         })),
       });
     } else {
-      reset({ customerId: "", branchId: branches?.[0]?.id ?? "", validUntil: "", notes: "", lines: [] });
+      reset({ customerId: "", branchId: branches?.[0]?.id ?? "", validUntil: "", notes: "", lines: [{ itemId: "", _item: undefined, uomId: "", qty: 1, unitPrice: 0, discount: 0, taxRate: 0 }] });
     }
   }, [open, existing]);
 
@@ -280,12 +281,14 @@ function QuotDialog({ open, onClose, existing }: { open: boolean; onClose: () =>
   });
 
   function onSubmit(vals: FormValues) {
+    const validLines = vals.lines.filter(l => l.itemId);
+    if (validLines.length === 0) return;
     save.mutate({
       customerId: vals.customerId || undefined,
       branchId: vals.branchId,
       validUntil: vals.validUntil || undefined,
       notes: vals.notes || undefined,
-      lines: vals.lines.map(l => ({ itemId: l.itemId, uomId: l.uomId, qty: Number(l.qty), unitPrice: Number(l.unitPrice), discount: Number(l.discount) || 0, taxRate: Number(l.taxRate) || 0 })),
+      lines: validLines.map(l => ({ itemId: l.itemId, uomId: l.uomId, qty: Number(l.qty), unitPrice: Number(l.unitPrice), discount: Number(l.discount) || 0, taxRate: Number(l.taxRate) || 0 })),
     });
   }
 
@@ -343,7 +346,9 @@ function QuotDialog({ open, onClose, existing }: { open: boolean; onClose: () =>
               </thead>
               <tbody>
                 {fields.map((f, i) => (
-                  <LineRow key={f.id} index={i} control={control} register={register} watch={watch} setValue={setValue} remove={remove} />
+                  <LineRow key={f.id} index={i} control={control} register={register} watch={watch} setValue={setValue} remove={remove}
+                    onItemPicked={i === fields.length - 1 ? () => append({ itemId: "", _item: undefined, uomId: "", qty: 1, unitPrice: 0, discount: 0, taxRate: 0 }) : undefined}
+                  />
                 ))}
               </tbody>
             </table>

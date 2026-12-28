@@ -306,21 +306,21 @@ function ItemFormDialog({ item, cats, uoms, taxes, groups, uomGroups, pricelists
       {tab === "general" && (
         <form id="item-form" onSubmit={handleSave} className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Item Code" required error={errors.code?.message}>
+            <Field label="Item Code" required error={errors.code?.message as string}>
               <Input {...register("code", { required: "Required" })} placeholder="AMOX500" />
             </Field>
             <Field label="Barcode / Scan">
               <Input {...register("barcode")} placeholder="EAN / UPC" />
             </Field>
           </div>
-          <Field label="Item Name" required error={errors.name?.message}>
+          <Field label="Item Name" required error={errors.name?.message as string}>
             <Input {...register("name", { required: "Required" })} placeholder="Amoxicillin 500mg Capsules" />
           </Field>
           <Field label="Generic Name">
             <Input {...register("genericName")} placeholder="Amoxicillin 500mg" />
           </Field>
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Category" required error={errors.categoryId?.message}>
+            <Field label="Category" required error={errors.categoryId?.message as string}>
               <Select {...register("categoryId", { required: "Required" })}>
                 <option value="">Select category</option>
                 {cats.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}

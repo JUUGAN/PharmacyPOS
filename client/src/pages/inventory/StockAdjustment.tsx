@@ -121,9 +121,9 @@ function AdjForm({ items, branches, onClose, onSaved }: {
         })),
       };
       await api.post("/stock-adjustments", payload);
-      toast({ title: "Stock adjustment posted" });
+      toast("Stock adjustment posted");
       onSaved();
-    } catch (e: any) { toast({ title: e.message, variant: "destructive" }); }
+    } catch (e: any) { toast(e.message, "error"); }
   };
 
   return (

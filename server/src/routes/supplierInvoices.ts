@@ -82,7 +82,7 @@ const SISchema = z.object({
   items: z.array(SIItemSchema).min(1),
 });
 
-function calcSITotals(items: { quantity: number; unitCost: number; discount: number; taxRate: number }[]) {
+function calcSITotals(items: { itemId: string; quantity: number; unitCost: number; discount: number; taxRate: number; batchNo?: string; expiryDate?: string; mfgDate?: string }[]) {
   let subTotal = 0;
   let taxAmount = 0;
   const lines = items.map(i => {

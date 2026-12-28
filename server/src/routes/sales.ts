@@ -37,7 +37,7 @@ const InvoiceSchema = z.object({
   })).optional(),
 });
 
-function calcTotals(items: { quantity: number; unitPrice: number; discount?: number; taxRate?: number }[], invoiceDiscount = 0) {
+function calcTotals(items: { itemId: string; quantity: number; unitPrice: number; discount?: number; taxRate?: number; batchNo?: string }[], invoiceDiscount = 0) {
   let subTotal = 0, taxAmount = 0, discount = 0;
   const lines = items.map(i => {
     const gross = i.quantity * i.unitPrice;
@@ -266,7 +266,7 @@ router.post("/", async (req, res) => {
       const wh = await tx.warehouse.findFirst({ where: { branchId: data.branchId, isDefault: true } });
       if (wh) {
         await tx.stockMovement.create({
-          data: { type: "SALE", itemId: line.itemId, warehouseId: wh.id, quantity: -line.quantity, reference: invoiceNo, userId: req.user?.id },
+          data: { type: "SALE", itemId: line.itemId, warehouseId: wh.id, quantity: -line.quantity, reference: invoiceNo, userId: req.user?.userId },
         });
       }
     }

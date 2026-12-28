@@ -35,8 +35,8 @@ function SettingsSection({ keys, title, fields, onSave }: {
   });
 
   const onSubmit = async (data: any) => {
-    try { await onSave(data); toast({ title: `${title} saved` }); }
-    catch (e: any) { toast({ title: e.message, variant: "destructive" }); }
+    try { await onSave(data); toast(`${title} saved`); }
+    catch (e: any) { toast(e.message, "error"); }
   };
 
   return (
@@ -45,7 +45,7 @@ function SettingsSection({ keys, title, fields, onSave }: {
       <CardContent>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-3">
           {fields.map(f => (
-            <Field key={f.key} label={f.label} hint={f.hint}>
+            <Field key={f.key} label={f.label}>
               <Input type={f.type ?? "text"} placeholder={f.placeholder} {...register(f.key)} />
             </Field>
           ))}

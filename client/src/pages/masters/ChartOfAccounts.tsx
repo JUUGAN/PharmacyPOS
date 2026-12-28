@@ -27,7 +27,7 @@ function AccountForm({ account, accounts, onClose }: { account?: Account; accoun
   return (
     <form onSubmit={handleSubmit(d => mutation.mutate(d))} className="space-y-4">
       <div className="grid grid-cols-2 gap-4">
-        <Field label="Account Code" required error={errors.code?.message}>
+        <Field label="Account Code" required error={errors.code?.message as string}>
           <Input {...register("code", { required: "Required" })} placeholder="1110" />
         </Field>
         <Field label="Type" required>
@@ -36,7 +36,7 @@ function AccountForm({ account, accounts, onClose }: { account?: Account; accoun
           </Select>
         </Field>
       </div>
-      <Field label="Account Name" required error={errors.name?.message}>
+      <Field label="Account Name" required error={errors.name?.message as string}>
         <Input {...register("name", { required: "Required" })} placeholder="Cash on Hand" />
       </Field>
       <Field label="Parent Account">

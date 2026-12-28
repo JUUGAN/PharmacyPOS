@@ -30,7 +30,7 @@ router.get("/purchases", async (req, res) => {
     }),
 
     // GRNs
-    prisma.gRN.findMany({
+    prisma.goodsReceivedNote.findMany({
       where: {
         ...(supplierId ? { supplierId } : {}),
         ...(branchId ? { branchId } : {}),
@@ -61,9 +61,9 @@ router.get("/purchases", async (req, res) => {
   ]);
 
   // Compute totals
-  const poTotal = pos.reduce((s, p) => s + p.items.reduce((si, i) => si + i.quantity * i.unitCost, 0), 0);
-  const grnTotal = grns.reduce((s, g) => s + g.items.reduce((si, i) => si + i.quantity * i.unitCost, 0), 0);
-  const invoiceTotal = invoices.reduce((s, i) => s + (i.total ?? 0), 0);
+  const poTotal = pos.reduce((s: number, p: any) => s + p.items.reduce((si: number, i: any) => si + i.quantity * i.unitCost, 0), 0);
+  const grnTotal = grns.reduce((s: number, g: any) => s + g.items.reduce((si: number, i: any) => si + i.quantity * i.unitCost, 0), 0);
+  const invoiceTotal = invoices.reduce((s: number, i: any) => s + (i.total ?? 0), 0);
 
   res.json({
     summary: {

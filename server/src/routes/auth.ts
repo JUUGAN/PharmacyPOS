@@ -78,7 +78,7 @@ router.put("/users/:id/password", authenticate, requireRole(...ADMIN_ROLES), asy
     return;
   }
   const hashed = await bcrypt.hash(password, 10);
-  await prisma.user.update({ where: { id: req.params.id }, data: { password: hashed } });
+  await prisma.user.update({ where: { id: req.params.id as string }, data: { password: hashed } });
   res.json({ ok: true });
 });
 
@@ -89,7 +89,7 @@ router.put("/users/:id", authenticate, requireRole(...ADMIN_ROLES), async (req, 
     return;
   }
   const user = await prisma.user.update({
-    where: { id: req.params.id },
+    where: { id: req.params.id as string },
     data: { name, email, role, branchId: branchId || null, isActive },
   });
   res.json(stripPassword(user));
