@@ -22,8 +22,10 @@ interface CashierEntry {
 }
 
 interface Summary {
-  payIn: number; payOut: number; expenses: number;
-  floatAmt: number; net: number; openingBalance: number; entries: CashierEntry[];
+  payIn: number; manualPayIn: number; posTotal: number;
+  posCash: number; posMpesa: number; posOther: number; posByMethod: Record<string, number>;
+  payOut: number; expenses: number; floatAmt: number; net: number;
+  openingBalance: number; entries: CashierEntry[];
 }
 
 interface Branch { id: string; name: string; }
@@ -527,12 +529,27 @@ export default function CashierPage() {
 
       {/* Summary cards */}
       {summary && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-          <SummaryCard label="Opening Balance" amount={summary.openingBalance} color="bg-gray-100" icon={<TrendingUp size={18} className="text-gray-500" />} />
-          <SummaryCard label="Total Cash In" amount={summary.payIn} color="bg-green-100" icon={<TrendingUp size={18} className="text-green-600" />} />
-          <SummaryCard label="Total Cash Out" amount={summary.payOut + summary.expenses} color="bg-red-100" icon={<TrendingDown size={18} className="text-red-600" />} />
-          <SummaryCard label="Net Balance" amount={summary.net} color={summary.net >= 0 ? "bg-teal-100" : "bg-orange-100"} icon={<TrendingUp size={18} className={summary.net >= 0 ? "text-teal-600" : "text-orange-600"} />} />
-        </div>
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-3">
+            <SummaryCard label="Opening Balance" amount={summary.openingBalance} color="bg-gray-100" icon={<TrendingUp size={18} className="text-gray-500" />} />
+            <SummaryCard label="Money In" amount={summary.payIn} color="bg-green-100" icon={<TrendingUp size={18} className="text-green-600" />} />
+            <SummaryCard label="Money Out" amount={summary.payOut + summary.expenses} color="bg-red-100" icon={<TrendingDown size={18} className="text-red-600" />} />
+            <SummaryCard label="Cash Balance" amount={summary.net} color={summary.net >= 0 ? "bg-teal-100" : "bg-orange-100"} icon={<TrendingUp size={18} className={summary.net >= 0 ? "text-teal-600" : "text-orange-600"} />} />
+          </div>
+          {summary.posTotal > 0 && (
+            <div className="bg-white rounded-xl border border-gray-100 px-4 py-3 mb-6 flex flex-wrap gap-6 text-sm">
+              <span className="text-gray-400 text-xs font-medium self-center">POS Sales This Shift:</span>
+              {Object.entries(summary.posByMethod).map(([method, amt]) => (
+                <span key={method} className="flex items-center gap-1.5">
+                  <span className="font-medium text-gray-700">{method}</span>
+                  <span className="text-gray-500">KSh {amt.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</span>
+                </span>
+              ))}
+              <span className="ml-auto font-semibold text-teal-700">Total: KSh {summary.posTotal.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</span>
+            </div>
+          )}
+          {summary.posTotal === 0 && <div className="mb-6" />}
+        </>
       )}
 
       {/* Tabs */}

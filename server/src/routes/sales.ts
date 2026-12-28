@@ -132,19 +132,35 @@ router.get("/statement/:customerId", async (req, res) => {
 
 // ─── Daily report ─────────────────────────────────────────────────────────────
 router.get("/reports/daily", async (req, res) => {
-  const date = (req.query.date as string) ?? new Date().toISOString().slice(0, 10);
-  const [invoices, payments] = await Promise.all([
+  const { date, dateFrom, dateTo } = req.query as Record<string, string>;
+  const from = new Date((dateFrom ?? date ?? new Date().toISOString().slice(0, 10)) + "T00:00:00");
+  const to   = new Date((dateTo   ?? date ?? new Date().toISOString().slice(0, 10)) + "T23:59:59");
+  const dateFilter = { gte: from, lte: to };
+  const [invoices, payments, topItems] = await Promise.all([
     prisma.invoice.aggregate({
-      where: { status: "POSTED", date: { gte: new Date(date + "T00:00:00"), lte: new Date(date + "T23:59:59") } },
+      where: { status: "POSTED", date: dateFilter },
       _sum: { total: true, paid: true }, _count: { id: true },
     }),
     prisma.payment.groupBy({
       by: ["method"],
-      where: { date: { gte: new Date(date + "T00:00:00"), lte: new Date(date + "T23:59:59") } },
+      where: { date: dateFilter },
       _sum: { amount: true },
     }),
+    prisma.invoiceItem.groupBy({
+      by: ["itemId"],
+      where: { invoice: { status: "POSTED", date: dateFilter } },
+      _sum: { quantity: true, lineTotal: true },
+      orderBy: { _sum: { lineTotal: "desc" } },
+      take: 10,
+    }),
   ]);
-  res.json({ date, invoices, paymentBreakdown: payments });
+  const itemIds = topItems.map(t => t.itemId);
+  const itemNames = itemIds.length > 0
+    ? await prisma.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, name: true } })
+    : [];
+  const nameMap = Object.fromEntries(itemNames.map(i => [i.id, i.name]));
+  const topItemsWithName = topItems.map(t => ({ ...t, name: nameMap[t.itemId] ?? t.itemId }));
+  res.json({ dateFrom: from.toISOString().slice(0, 10), dateTo: to.toISOString().slice(0, 10), invoices, paymentBreakdown: payments, topItems: topItemsWithName });
 });
 
 router.get("/:id", async (req, res) => {

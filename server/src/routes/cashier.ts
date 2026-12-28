@@ -137,16 +137,43 @@ router.post("/invoices/:id/collect", async (req, res) => {
   res.json(result);
 });
 
-// Summary for a shift (totals by type)
+// Summary for a shift (totals by type + POS payments)
 router.get("/shifts/:id/summary", async (req, res) => {
-  const entries = await prisma.cashierEntry.findMany({ where: { shiftId: req.params.id } });
   const shift = await prisma.cashierShift.findUniqueOrThrow({ where: { id: req.params.id } });
-  const payIn = entries.filter(e => e.type === "PAYMENT_IN").reduce((s, e) => s + e.amount, 0);
-  const payOut = entries.filter(e => e.type === "PAYMENT_OUT").reduce((s, e) => s + e.amount, 0);
-  const expenses = entries.filter(e => e.type === "EXPENSE").reduce((s, e) => s + e.amount, 0);
-  const floatAmt = entries.filter(e => e.type === "FLOAT").reduce((s, e) => s + e.amount, 0);
-  const net = shift.openingBalance + payIn - payOut - expenses + floatAmt;
-  res.json({ payIn, payOut, expenses, floatAmt, net, openingBalance: shift.openingBalance, entries });
+  const shiftStart = new Date(shift.openedAt);
+  const shiftEnd = shift.closedAt ? new Date(shift.closedAt) : new Date();
+
+  const [entries, posPayments] = await Promise.all([
+    prisma.cashierEntry.findMany({ where: { shiftId: req.params.id }, orderBy: { createdAt: "desc" } }),
+    prisma.payment.groupBy({
+      by: ["method"],
+      where: { date: { gte: shiftStart, lte: shiftEnd } },
+      _sum: { amount: true },
+    }),
+  ]);
+
+  const manualPayIn  = entries.filter(e => e.type === "PAYMENT_IN").reduce((s, e) => s + e.amount, 0);
+  const payOut       = entries.filter(e => e.type === "PAYMENT_OUT").reduce((s, e) => s + e.amount, 0);
+  const expenses     = entries.filter(e => e.type === "EXPENSE").reduce((s, e) => s + e.amount, 0);
+  const floatAmt     = entries.filter(e => e.type === "FLOAT").reduce((s, e) => s + e.amount, 0);
+
+  // POS sales payments received during the shift
+  const posByMethod: Record<string, number> = {};
+  for (const p of posPayments) posByMethod[p.method] = (p._sum.amount ?? 0);
+  const posCash  = posByMethod["CASH"]  ?? 0;
+  const posMpesa = posByMethod["MPESA"] ?? 0;
+  const posOther = Object.entries(posByMethod).filter(([m]) => m !== "CASH" && m !== "MPESA").reduce((s, [, v]) => s + v, 0);
+  const posTotal = Object.values(posByMethod).reduce((s, v) => s + v, 0);
+
+  const payIn = manualPayIn + posTotal;
+  const net   = shift.openingBalance + payIn - payOut - expenses + floatAmt;
+
+  res.json({
+    openingBalance: shift.openingBalance,
+    payIn, manualPayIn, posTotal, posCash, posMpesa, posOther, posByMethod,
+    payOut, expenses, floatAmt, net,
+    entries,
+  });
 });
 
 export default router;

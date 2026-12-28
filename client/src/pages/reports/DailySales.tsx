@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from "recharts";
-import { StatCard, Card, CardHeader, CardTitle, CardContent, Spinner } from "@/components/ui";
+import { StatCard, Card, CardHeader, CardTitle, CardContent, Spinner, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui";
 import api from "@/lib/api";
 import { fmt, today } from "@/lib/utils";
 import { ShoppingCart, TrendingUp, Smartphone, Banknote } from "lucide-react";
@@ -17,7 +17,7 @@ export default function DailySales() {
 
   const { data, isLoading } = useQuery({
     queryKey: ["daily-report", dateFrom, dateTo],
-    queryFn: () => api.get(`/sales/reports/daily?date=${dateFrom}`).then(r => r.data),
+    queryFn: () => api.get(`/sales/reports/daily?dateFrom=${dateFrom}&dateTo=${dateTo}`).then(r => r.data),
   });
 
   const count = data?.invoices?._count?.id ?? 0;
@@ -82,6 +82,34 @@ export default function DailySales() {
                 </CardContent>
               </Card>
             </div>
+          )}
+
+          {data?.topItems?.length > 0 && (
+            <Card>
+              <CardHeader><CardTitle className="text-sm">Top Selling Items</CardTitle></CardHeader>
+              <CardContent className="p-0">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>#</TableHead>
+                      <TableHead>Item</TableHead>
+                      <TableHead className="text-right">Qty Sold</TableHead>
+                      <TableHead className="text-right">Revenue</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {data.topItems.map((item: any, i: number) => (
+                      <TableRow key={item.itemId}>
+                        <TableCell className="text-muted-foreground text-xs">{i + 1}</TableCell>
+                        <TableCell className="font-medium">{item.name}</TableCell>
+                        <TableCell className="text-right">{item._sum?.quantity ?? 0}</TableCell>
+                        <TableCell className="text-right font-semibold">KES {fmt(item._sum?.lineTotal ?? 0)}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
           )}
         </>
       )}
