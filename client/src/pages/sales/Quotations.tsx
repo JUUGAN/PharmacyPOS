@@ -444,7 +444,7 @@ export default function Quotations() {
   const [status, setStatus] = useState("ALL");
   const [search, setSearch] = useState(() => openParam || "");
   const [debouncedSearch, setDebouncedSearch] = useState(() => openParam || "");
-  const [dateFrom, setDateFrom] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dateFrom, setDateFrom] = useState(() => { const d = new Date(); d.setDate(1); return d.toISOString().slice(0, 10); });
   const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [showEditor, setShowEditor] = useState(false);
   const [editItem, setEditItem] = useState<Quotation | undefined>();

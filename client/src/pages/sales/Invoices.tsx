@@ -615,7 +615,7 @@ export default function Invoices() {
   const [dSearch, setDSearch] = useState(() => openParam || "");
   const [status, setStatus] = useState("ALL");
   const [payStatus, setPayStatus] = useState("ALL");
-  const [dateFrom, setDateFrom] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dateFrom, setDateFrom] = useState(() => { const d = new Date(); d.setDate(1); return d.toISOString().slice(0, 10); });
   const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [viewInv, setViewInv] = useState<Invoice | undefined>();
   const [showEditor, setShowEditor] = useState(false);

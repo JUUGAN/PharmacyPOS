@@ -277,7 +277,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
 export default function APCreditMemos() {
   const [showCreate, setShowCreate] = useState(false);
   const [search, setSearch] = useState("");
-  const [dateFrom, setDateFrom] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dateFrom, setDateFrom] = useState(() => { const d = new Date(); d.setDate(1); return d.toISOString().slice(0, 10); });
   const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
 
   const qparams = new URLSearchParams();

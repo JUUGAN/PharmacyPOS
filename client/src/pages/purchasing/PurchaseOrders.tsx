@@ -269,7 +269,7 @@ export default function PurchaseOrders() {
   const navigate = useNavigate();
   const [showEditor, setShowEditor] = useState(false);
   const [viewPO, setViewPO] = useState<PurchaseOrder | null>(null);
-  const [dateFrom, setDateFrom] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dateFrom, setDateFrom] = useState(() => { const d = new Date(); d.setDate(1); return d.toISOString().slice(0, 10); });
   const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
 
   const poParams = new URLSearchParams();

@@ -347,7 +347,7 @@ export default function SupplierInvoices() {
   const [payStatus, setPayStatus] = useState("ALL");
   const [search, setSearch] = useState(() => openParam || "");
   const [dSearch, setDSearch] = useState(() => openParam || "");
-  const [dateFrom, setDateFrom] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dateFrom, setDateFrom] = useState(() => { const d = new Date(); d.setDate(1); return d.toISOString().slice(0, 10); });
   const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [showEditor, setShowEditor] = useState(!!initialPoId);
   const [viewId, setViewId] = useState<string | null>(null);
