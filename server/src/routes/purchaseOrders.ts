@@ -24,11 +24,12 @@ async function nextPoNo() {
 }
 
 router.get("/", async (req, res) => {
-  const { status, supplierId, branchId, page = "1", limit = "20" } = req.query as Record<string, string>;
+  const { status, supplierId, branchId, dateFrom, dateTo, page = "1", limit = "20" } = req.query as Record<string, string>;
   const where: any = {};
   if (status) where.status = status;
   if (supplierId) where.supplierId = supplierId;
   if (branchId) where.branchId = branchId;
+  if (dateFrom || dateTo) where.createdAt = { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) };
   const skip = (Number(page) - 1) * Number(limit);
   const [data, total] = await Promise.all([
     prisma.purchaseOrder.findMany({
