@@ -404,6 +404,17 @@ ${full.notes ? `<p style="margin-top:16px;color:#666">Notes: ${full.notes}</p>` 
             </>
           )}
         </div>
+        {full.status === "POSTED" && full.balance > 0.001 && (
+          <div className="border-t px-6 py-4 bg-gray-50 rounded-b-xl flex items-center justify-between">
+            <div className="text-sm">
+              <span className="text-gray-500">Outstanding: </span>
+              <span className="font-semibold text-red-600">KSh {fmt(full.balance)}</span>
+            </div>
+            <button onClick={() => setShowPayment(true)} className="flex items-center gap-2 px-5 py-2 bg-teal-600 text-white text-sm font-semibold rounded-lg hover:bg-teal-700">
+              <DollarSign size={14} /> Pay Now
+            </button>
+          </div>
+        )}
       </div>
 
       {showPayment && <RecordPaymentDialog inv={full} onClose={() => setShowPayment(false)} onSuccess={() => { refetch(); onRefresh(); }} />}
@@ -677,15 +688,21 @@ export default function Invoices() {
 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-3 mb-4">
-        <div className="flex gap-1 bg-gray-100 rounded-lg p-1">
-          {STATUS_FILTERS.map(s => (
-            <button key={s} onClick={() => setStatus(s)} className={`px-3 py-1 rounded-md text-xs font-medium transition ${status === s ? "bg-white shadow text-teal-700" : "text-gray-500 hover:text-gray-700"}`}>{s}</button>
-          ))}
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-gray-400 font-medium uppercase tracking-wide pl-1">Status</span>
+          <div className="flex gap-1 bg-gray-100 rounded-lg p-1">
+            {STATUS_FILTERS.map(s => (
+              <button key={s} onClick={() => setStatus(s)} className={`px-3 py-1 rounded-md text-xs font-medium transition ${status === s ? "bg-white shadow text-teal-700" : "text-gray-500 hover:text-gray-700"}`}>{s}</button>
+            ))}
+          </div>
         </div>
-        <div className="flex gap-1 bg-gray-100 rounded-lg p-1">
-          {PAY_FILTERS.map(s => (
-            <button key={s} onClick={() => setPayStatus(s)} className={`px-3 py-1 rounded-md text-xs font-medium transition ${payStatus === s ? "bg-white shadow text-teal-700" : "text-gray-500 hover:text-gray-700"}`}>{s}</button>
-          ))}
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-gray-400 font-medium uppercase tracking-wide pl-1">Payment</span>
+          <div className="flex gap-1 bg-gray-100 rounded-lg p-1">
+            {PAY_FILTERS.map(s => (
+              <button key={s} onClick={() => setPayStatus(s)} className={`px-3 py-1 rounded-md text-xs font-medium transition ${payStatus === s ? "bg-white shadow text-teal-700" : "text-gray-500 hover:text-gray-700"}`}>{s}</button>
+            ))}
+          </div>
         </div>
         <div className="relative">
           <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />

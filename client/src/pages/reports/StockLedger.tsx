@@ -27,7 +27,7 @@ function refDocUrl(ref: string): string | null {
   if (ref.startsWith("SINV-") || ref.startsWith("APCM-")) return `/purchasing/supplier-invoices?open=${ref}`;
   if (ref.startsWith("INV-") || ref.startsWith("CM-"))   return `/sales/invoices?open=${ref}`;
   if (ref.startsWith("GRN-"))  return `/inventory/grn?open=${ref}`;
-  if (ref.startsWith("PO-"))   return `/purchasing/purchase-orders?open=${ref}`;
+  if (ref.startsWith("PO-"))   return `/purchasing/orders?open=${ref}`;
   if (ref.startsWith("ADJ-"))  return `/inventory/adjustments?open=${ref}`;
   if (ref.startsWith("QT-"))   return `/sales/quotations?open=${ref}`;
   if (ref.startsWith("RCP-"))  return `/inventory/goods-receipt?open=${ref}`;
@@ -235,18 +235,12 @@ export default function StockLedger() {
 
   return (
     <div className="p-6 max-w-7xl mx-auto">
-      {/* Page header */}
-      <div className="flex items-start justify-between mb-5">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-800">Item Ledger</h1>
-          <p className="text-gray-500 text-sm">Stock movement history by warehouse</p>
-        </div>
-        {returnTo && (
-          <button onClick={() => navigate(returnTo)} className="flex items-center gap-1 text-sm text-teal-600 hover:text-teal-700 font-medium mt-1">
-            <ChevronLeft size={15} /> {returnLabel}
-          </button>
-        )}
-      </div>
+      {/* Back nav */}
+      {returnTo && (
+        <button onClick={() => navigate(returnTo)} className="flex items-center gap-1 text-sm text-teal-600 hover:text-teal-700 font-medium mb-4">
+          <ChevronLeft size={15} /> {returnLabel}
+        </button>
+      )}
 
       {/* Filters */}
       <div className="flex flex-wrap items-end gap-3 mb-6 p-4 bg-white rounded-xl border border-gray-100">

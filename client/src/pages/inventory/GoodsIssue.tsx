@@ -341,10 +341,16 @@ export default function GoodsIssue() {
           </div>
         </div>
 
-        <div className="flex justify-end">
-          <Button type="submit" loading={mutation.isPending} className="min-w-32">
-            <ArrowUpFromLine className="h-4 w-4" /> Post Issue
-          </Button>
+        <div className="sticky bottom-0 bg-white border-t border-gray-200 px-4 py-3 flex items-center justify-between shadow-sm">
+          <div className="text-sm text-gray-500">
+            {lines.filter(l => l.itemId).length} item{lines.filter(l => l.itemId).length !== 1 ? "s" : ""} · Value: <strong className="text-gray-800">KES {totalValue.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</strong>
+          </div>
+          <div className="flex gap-3">
+            <Button type="button" variant="outline" onClick={() => navigate(returnTo ?? "/inventory/goods-issue")}>Cancel</Button>
+            <Button type="submit" loading={mutation.isPending}>
+              <ArrowUpFromLine className="h-4 w-4" /> Post Issue
+            </Button>
+          </div>
         </div>
       </form>
     </div>

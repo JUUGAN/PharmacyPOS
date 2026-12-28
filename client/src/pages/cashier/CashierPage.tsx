@@ -431,7 +431,7 @@ export default function CashierPage() {
               <button onClick={() => setShowEntry("PAYMENT_IN")} className="flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white px-3 py-2 rounded-lg text-sm font-medium">
                 <Plus size={14} /> Add Entry
               </button>
-              <button onClick={() => setShowClose(true)} className="flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg text-sm font-medium">
+              <button onClick={() => setShowClose(true)} className="flex items-center gap-2 border border-red-300 text-red-600 hover:bg-red-50 px-4 py-2 rounded-lg text-sm font-medium">
                 <LogOut size={15} /> Close Shift
               </button>
             </>

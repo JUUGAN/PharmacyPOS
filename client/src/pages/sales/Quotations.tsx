@@ -520,7 +520,7 @@ export default function Quotations() {
               <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Branch</th>
               <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Date</th>
               <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Valid Until</th>
-              <th className="text-right px-4 py-3 text-xs text-gray-500 font-medium">Lines</th>
+              <th className="text-right px-4 py-3 text-xs text-gray-500 font-medium">Items</th>
               <th className="text-right px-4 py-3 text-xs text-gray-500 font-medium">Total</th>
               <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Status</th>
               <th className="px-4 py-3"></th>
@@ -532,7 +532,7 @@ export default function Quotations() {
             ) : data?.data.length === 0 ? (
               <tr><td colSpan={9} className="text-center py-12 text-gray-400">No quotations found</td></tr>
             ) : data?.data.map(q => (
-              <tr key={q.id} className="border-b border-gray-50 hover:bg-gray-50">
+              <tr key={q.id} className="border-b border-gray-50 hover:bg-gray-50 cursor-pointer" onClick={() => setViewId(q.id)}>
                 <td className="px-4 py-3 font-mono text-xs text-teal-700 font-medium">{q.quotNo}</td>
                 <td className="px-4 py-3 text-gray-700">{q.customer?.name ?? <span className="text-gray-400">Walk-in</span>}</td>
                 <td className="px-4 py-3 text-gray-500">{q.branch?.name}</td>
@@ -541,9 +541,8 @@ export default function Quotations() {
                 <td className="px-4 py-3 text-right text-gray-500">{q._count?.lines ?? "—"}</td>
                 <td className="px-4 py-3 text-right font-medium text-gray-800">KSh {fmt(q.total)}</td>
                 <td className="px-4 py-3"><StatusBadge status={q.status} /></td>
-                <td className="px-4 py-3">
+                <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
                   <div className="flex items-center gap-2 justify-end">
-                    <button title="View" onClick={() => setViewId(q.id)} className="text-gray-400 hover:text-teal-600"><Eye size={15} /></button>
                     {q.status === "DRAFT" && (
                       <>
                         <button title="Edit" onClick={() => { setEditItem(q); setShowEditor(true); }} className="text-gray-400 hover:text-blue-600"><FileText size={15} /></button>

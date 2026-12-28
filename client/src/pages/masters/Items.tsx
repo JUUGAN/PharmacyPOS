@@ -48,7 +48,7 @@ function refDocUrl(ref: string): string | null {
   if (ref.startsWith("SINV-") || ref.startsWith("APCM-")) return `/purchasing/supplier-invoices?open=${ref}`;
   if (ref.startsWith("INV-") || ref.startsWith("CM-")) return `/sales/invoices?open=${ref}`;
   if (ref.startsWith("GRN-")) return `/inventory/grn?open=${ref}`;
-  if (ref.startsWith("PO-")) return `/purchasing/purchase-orders?open=${ref}`;
+  if (ref.startsWith("PO-")) return `/purchasing/orders?open=${ref}`;
   if (ref.startsWith("ADJ-")) return `/inventory/adjustments?open=${ref}`;
   if (ref.startsWith("QT-")) return `/sales/quotations?open=${ref}`;
   if (ref.startsWith("RCP-")) return `/inventory/goods-receipt?open=${ref}`;
@@ -203,7 +203,7 @@ const MASTER_TABS = [
   { id: "groups", label: "Item Groups", icon: Boxes },
   { id: "taxcodes", label: "Tax Codes", icon: Receipt },
   { id: "pricelists", label: "Pricelists", icon: Star },
-  { id: "uom", label: "UoM & Packaging", icon: ArrowLeftRight },
+  { id: "uom", label: "UoM", icon: ArrowLeftRight },
 ];
 
 // ─── Item form with internal tabs ────────────────────────────────────────────

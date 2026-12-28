@@ -350,10 +350,16 @@ export default function GoodsReceipt() {
           </div>
         </div>
 
-        <div className="flex justify-end">
-          <Button type="submit" loading={mutation.isPending} className="min-w-32">
-            <Package className="h-4 w-4" /> Post Receipt
-          </Button>
+        <div className="sticky bottom-0 bg-white border-t border-gray-200 px-4 py-3 flex items-center justify-between shadow-sm">
+          <div className="text-sm text-gray-500">
+            {lines.filter(l => l.itemId).length} item{lines.filter(l => l.itemId).length !== 1 ? "s" : ""} · Total: <strong className="text-gray-800">KES {total.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</strong>
+          </div>
+          <div className="flex gap-3">
+            <Button type="button" variant="outline" onClick={() => navigate(returnTo ?? "/inventory/goods-receipt")}>Cancel</Button>
+            <Button type="submit" loading={mutation.isPending}>
+              <Package className="h-4 w-4" /> Post Receipt
+            </Button>
+          </div>
         </div>
       </form>
     </div>

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Eye, Send, XCircle, FileText, ChevronLeft } from "lucide-react";
+import { Plus, Eye, Send, XCircle, FileText, ChevronLeft, MoreVertical } from "lucide-react";
 import { DatePicker } from "../../components/ui/DatePicker";
 import { useNavigate, useSearchParams, useLocation } from "react-router-dom";
 import api from "../../lib/api";
@@ -244,7 +244,7 @@ function PODetail({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
                   <td className="px-3 py-2 text-xs text-gray-400">{i + 1}</td>
                   <td className="px-3 py-2">
                     <div className="font-mono text-xs text-teal-700">{item.item?.code}</div>
-                    <button onClick={() => navigate(`/reports/stock-ledger?item=${item.item?.id}`, { state: { returnTo: `/purchasing/purchase-orders?open=${po.poNo}`, returnLabel: "Purchase Order" } })} className="text-sm text-teal-700 hover:underline text-left">{item.item?.name}</button>
+                    <button onClick={() => navigate(`/reports/stock-ledger?item=${item.item?.id}`, { state: { returnTo: `/purchasing/orders?open=${po.poNo}`, returnLabel: "Purchase Order" } })} className="text-sm text-teal-700 hover:underline text-left">{item.item?.name}</button>
                   </td>
                   <td className="px-3 py-2 text-sm text-gray-500">{item.item?.uom?.code}</td>
                   <td className="px-3 py-2 text-right">{item.quantity}</td>
@@ -280,6 +280,7 @@ export default function PurchaseOrders() {
   const [autoOpened, setAutoOpened] = useState(false);
   const [dateFrom, setDateFrom] = useState(() => { const d = new Date(); d.setDate(1); return d.toISOString().slice(0, 10); });
   const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
   const poParams = new URLSearchParams();
   if (dateFrom) poParams.set("dateFrom", dateFrom);
@@ -354,7 +355,7 @@ export default function PurchaseOrders() {
             {pos.length === 0 ? (
               <tr><td colSpan={8} className="text-center py-12 text-gray-400">No purchase orders found</td></tr>
             ) : pos.map(po => (
-              <tr key={po.id} className="border-b border-gray-50 hover:bg-gray-50">
+              <tr key={po.id} className="border-b border-gray-50 hover:bg-gray-50 cursor-pointer" onClick={() => api.get(`/purchase-orders/${po.id}`).then(r => setViewPO(r.data))}>
                 <td className="px-4 py-3 font-mono text-xs text-blue-700 font-medium">{po.poNo}</td>
                 <td className="px-4 py-3 text-gray-700">{po.supplier?.name}</td>
                 <td className="px-4 py-3 text-gray-500">{po.branch?.name}</td>
@@ -362,21 +363,33 @@ export default function PurchaseOrders() {
                 <td className="px-4 py-3 text-gray-500">{po.expectedDate ? new Date(po.expectedDate).toLocaleDateString() : "—"}</td>
                 <td className="px-4 py-3 text-right text-gray-500">{po._count?.items ?? 0}</td>
                 <td className="px-4 py-3"><StatusBadge status={po.status} /></td>
-                <td className="px-4 py-3">
-                  <div className="flex items-center gap-2 justify-end">
-                    <button title="View" onClick={() => api.get(`/purchase-orders/${po.id}`).then(r => setViewPO(r.data))}
-                      className="text-gray-400 hover:text-blue-600"><Eye size={15} /></button>
+                <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
+                  <div className="flex items-center gap-1 justify-end relative">
                     {po.status === "DRAFT" && (
                       <button title="Submit PO" onClick={() => submitPO.mutate(po.id)}
-                        className="text-gray-400 hover:text-blue-700"><Send size={15} /></button>
+                        className="text-gray-400 hover:text-blue-700 p-1"><Send size={15} /></button>
                     )}
-                    {["SUBMITTED", "RECEIVED", "PARTIAL"].includes(po.status) && (
-                      <button title="Create Supplier Invoice" onClick={() => navigate(`/purchasing/supplier-invoices?poId=${po.id}`)}
-                        className="text-gray-400 hover:text-teal-600"><FileText size={15} /></button>
-                    )}
-                    {["DRAFT", "SUBMITTED"].includes(po.status) && (
-                      <button title="Cancel PO" onClick={() => { if (confirm("Cancel this PO?")) cancelPO.mutate(po.id); }}
-                        className="text-gray-400 hover:text-red-600"><XCircle size={15} /></button>
+                    {(["SUBMITTED", "RECEIVED", "PARTIAL", "DRAFT"].includes(po.status)) && (
+                      <div className="relative">
+                        <button title="More actions" onClick={e => { e.stopPropagation(); setOpenMenuId(openMenuId === po.id ? null : po.id); }}
+                          className="text-gray-400 hover:text-gray-600 p-1"><MoreVertical size={15} /></button>
+                        {openMenuId === po.id && (
+                          <div className="absolute right-0 top-full mt-1 w-52 bg-white border border-gray-200 rounded-lg shadow-lg z-20 py-1">
+                            {["SUBMITTED", "RECEIVED", "PARTIAL"].includes(po.status) && (
+                              <button className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+                                onClick={() => { setOpenMenuId(null); navigate(`/purchasing/supplier-invoices?poId=${po.id}`); }}>
+                                <FileText size={14} className="text-teal-600" /> Create Supplier Invoice
+                              </button>
+                            )}
+                            {["DRAFT", "SUBMITTED"].includes(po.status) && (
+                              <button className="w-full text-left px-3 py-2 text-sm text-red-600 hover:bg-red-50 flex items-center gap-2"
+                                onClick={() => { setOpenMenuId(null); if (confirm("Cancel this PO?")) cancelPO.mutate(po.id); }}>
+                                <XCircle size={14} /> Cancel PO
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
                 </td>

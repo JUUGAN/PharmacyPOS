@@ -53,7 +53,16 @@ export default function StockAdjustment() {
             </TableHeader>
             <TableBody>
               {adjs.length === 0 ? (
-                <TableRow><TableCell colSpan={8}><EmptyState title="No adjustments yet" /></TableCell></TableRow>
+                <TableRow><TableCell colSpan={8}>
+                  <div className="flex flex-col items-center justify-center py-16 gap-4 text-center">
+                    <div className="rounded-full bg-teal-50 p-4"><XCircle className="h-8 w-8 text-teal-400" /></div>
+                    <div>
+                      <p className="font-semibold text-gray-700 text-base">No stock adjustments yet</p>
+                      <p className="text-sm text-gray-400 mt-1">Record stock increases, write-offs, or opening balances</p>
+                    </div>
+                    <Button size="sm" onClick={() => setShowForm(true)}><Plus className="h-4 w-4" /> New Adjustment</Button>
+                  </div>
+                </TableCell></TableRow>
               ) : adjs.map(adj => (
                 <TableRow key={adj.id}>
                   <TableCell className="font-mono font-medium text-primary">{adj.adjNo}</TableCell>

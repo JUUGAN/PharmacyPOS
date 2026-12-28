@@ -266,6 +266,10 @@ export default function GRNList() {
   const [viewGrnId, setViewGrnId] = useState<string | null>(null);
   const [search, setSearch] = useState(() => openParam || "");
   const [autoOpened, setAutoOpened] = useState(false);
+  const today = new Date().toISOString().slice(0, 10);
+  const firstOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10);
+  const [dateFrom, setDateFrom] = useState(firstOfMonth);
+  const [dateTo, setDateTo] = useState(today);
   const { toast } = useToast();
   const qc = useQueryClient();
 
@@ -274,9 +278,12 @@ export default function GRNList() {
     queryFn: () => api.get("/inventory/grn").then(r => r.data),
   });
 
-  const filtered = search
-    ? grns.filter((g: any) => g.grnNo?.toLowerCase().includes(search.toLowerCase()) || g.supplier?.name?.toLowerCase().includes(search.toLowerCase()))
-    : grns;
+  const filtered = grns.filter((g: any) => {
+    if (search && !g.grnNo?.toLowerCase().includes(search.toLowerCase()) && !g.supplier?.name?.toLowerCase().includes(search.toLowerCase())) return false;
+    if (dateFrom && g.date && g.date.slice(0, 10) < dateFrom) return false;
+    if (dateTo && g.date && g.date.slice(0, 10) > dateTo) return false;
+    return true;
+  });
 
   useEffect(() => {
     if (openParam && !autoOpened && filtered.length === 1) { setViewGrnId(filtered[0].id); setAutoOpened(true); }
@@ -297,8 +304,21 @@ export default function GRNList() {
           <ChevronLeft size={15} /> Back to {returnLabel}
         </button>
       )}
-      <div className="flex items-center gap-3 justify-between">
-        <Input placeholder="Search GRN no. or supplier…" value={search} onChange={e => setSearch(e.target.value)} className="max-w-xs" />
+      <div className="flex flex-wrap items-center gap-3 justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <Input placeholder="Search GRN no. or supplier…" value={search} onChange={e => setSearch(e.target.value)} className="w-64" />
+          <div className="flex items-center gap-2 text-sm">
+            <span className="text-gray-500">From</span>
+            <DatePicker value={dateFrom} onChange={v => setDateFrom(v ?? "")} placeholder="dd / mm / yyyy" />
+            <span className="text-gray-500">To</span>
+            <DatePicker value={dateTo} onChange={v => setDateTo(v ?? "")} placeholder="dd / mm / yyyy" />
+          </div>
+          <div className="flex gap-1">
+            {[["Today", today, today], ["This month", firstOfMonth, today]] .map(([label, from, to]) => (
+              <button key={label} onClick={() => { setDateFrom(from); setDateTo(to); }} className={`px-2 py-1 text-xs rounded border ${dateFrom === from && dateTo === to ? "bg-teal-600 text-white border-teal-600" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>{label}</button>
+            ))}
+          </div>
+        </div>
         <Button size="sm" onClick={() => setOpenForm(true)}><Plus className="h-4 w-4" />New GRN</Button>
       </div>
 
