@@ -197,12 +197,63 @@ router.get("/stock-audit", async (req, res) => {
 // ─── General Ledger ───────────────────────────────────────────────────────────
 router.get("/general-ledger", async (req, res) => {
   try {
-    const { dateFrom, dateTo, bpId } = req.query as Record<string, string>;
+    const { dateFrom, dateTo, bpId, accountId, mode } = req.query as Record<string, string>;
     if (!dateFrom) return res.status(400).json({ error: "dateFrom is required" });
 
     const from = new Date(dateFrom + "T00:00:00");
     const to = dateTo ? new Date(dateTo + "T23:59:59") : new Date();
     const dateFilter = { gte: from, lte: to };
+
+    // ── Account-based (journal entries) mode ─────────────────────────────────
+    if (mode === "accounts" || accountId) {
+      const accountWhere: any = accountId ? { id: accountId } : {};
+      const [accounts, openingLines] = await Promise.all([
+        prisma.account.findMany({
+          where: accountWhere,
+          include: {
+            journalLines: {
+              where: { entry: { date: dateFilter } },
+              include: { entry: { select: { entryNo: true, date: true, description: true, reference: true } } },
+              orderBy: { entry: { date: "asc" } },
+            },
+          },
+          orderBy: { code: "asc" },
+        }),
+        prisma.journalLine.groupBy({
+          by: ["accountId"],
+          where: { entry: { date: { lt: from } } },
+          _sum: { debit: true, credit: true },
+        }),
+      ]);
+      const openingMap: Record<string, number> = {};
+      for (const l of openingLines) {
+        openingMap[l.accountId] = (l._sum.debit ?? 0) - (l._sum.credit ?? 0);
+      }
+      const result = accounts
+        .filter(acc => acc.journalLines.length > 0 || acc.id in openingMap)
+        .map(acc => {
+          const opening = openingMap[acc.id] ?? 0;
+          const periodDebit  = acc.journalLines.reduce((s, l) => s + l.debit, 0);
+          const periodCredit = acc.journalLines.reduce((s, l) => s + l.credit, 0);
+          return {
+            account: { id: acc.id, code: acc.code, name: acc.name, type: acc.type },
+            opening,
+            periodDebit,
+            periodCredit,
+            closing: opening + periodDebit - periodCredit,
+            lines: acc.journalLines.map(l => ({
+              date: l.entry.date,
+              entryNo: l.entry.entryNo,
+              description: l.entry.description,
+              reference: l.entry.reference ?? "",
+              debit: l.debit,
+              credit: l.credit,
+              notes: l.notes ?? null,
+            })),
+          };
+        });
+      return res.json({ result, dateFrom, dateTo, mode: "accounts", bp: null });
+    }
 
     // Resolve BP type if filtering
     let bp: any = null;

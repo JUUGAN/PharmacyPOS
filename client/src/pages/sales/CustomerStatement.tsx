@@ -18,7 +18,7 @@ export default function CustomerStatement() {
 
   const { data: customers = [] } = useQuery<any[]>({
     queryKey: ["customers-select"],
-    queryFn: () => api.get("/business-partners?type=CUSTOMER&limit=500").then(r => r.data),
+    queryFn: () => api.get("/business-partners?type=CUSTOMER&limit=500").then(r => r.data?.data ?? r.data),
   });
 
   const { data: statement, isLoading, isError, error } = useQuery<any>({
@@ -74,7 +74,7 @@ export default function CustomerStatement() {
       {isLoading && <div className="text-center py-16 text-gray-400">Generating statement…</div>}
       {isError && (
         <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700">
-          <strong>Error:</strong> {(error as any)?.message ?? "Could not load statement. Please try again."}
+          <strong>Error:</strong> {(error as any)?.response?.data?.error ?? (error as any)?.message ?? "Could not load statement. Please try again."}
         </div>
       )}
 

@@ -18,6 +18,63 @@ const TYPE_COLORS: Record<string, string> = {
 };
 
 interface BP { id: string; code: string; name: string; type: string; }
+interface Account { id: string; code: string; name: string; type: string; }
+
+function AccountSelector({ accounts, value, onChange }: { accounts: Account[]; value: string; onChange: (id: string) => void }) {
+  const [search, setSearch] = useState("");
+  const [open, setOpen] = useState(false);
+  const selected = accounts.find(a => a.id === value);
+  const filtered = accounts.filter(a =>
+    a.name.toLowerCase().includes(search.toLowerCase()) ||
+    a.code.toLowerCase().includes(search.toLowerCase())
+  );
+  return (
+    <div className="relative">
+      <button type="button" onClick={() => setOpen(o => !o)}
+        className="flex items-center justify-between gap-2 min-w-56 border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white hover:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 text-left">
+        <span className={!selected ? "text-gray-400" : "text-gray-800 font-medium"}>
+          {selected ? `${selected.code} · ${selected.name}` : "All accounts"}
+        </span>
+        <ChevronDown size={14} className={`text-gray-400 transition-transform shrink-0 ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
+          <div className="absolute left-0 top-full mt-1 z-20 bg-white border border-gray-200 rounded-xl shadow-xl w-80">
+            <div className="p-2 border-b border-gray-100">
+              <div className="flex items-center gap-2 px-2 py-1.5 bg-gray-50 rounded-lg">
+                <Search size={13} className="text-gray-400 shrink-0" />
+                <input autoFocus value={search} onChange={e => setSearch(e.target.value)}
+                  placeholder="Search account…"
+                  className="bg-transparent text-sm outline-none flex-1 text-gray-700" />
+              </div>
+            </div>
+            <div className="p-1 border-b border-gray-100">
+              <button onClick={() => { onChange(""); setOpen(false); }}
+                className={`w-full text-left px-3 py-2 rounded-lg text-sm ${!value ? "bg-indigo-50 text-indigo-700 font-medium" : "text-gray-600 hover:bg-gray-50"}`}>
+                All accounts
+              </button>
+            </div>
+            <div className="max-h-64 overflow-y-auto p-1">
+              {filtered.length === 0 ? (
+                <p className="text-xs text-gray-400 text-center py-4">No matches</p>
+              ) : filtered.map(a => (
+                <button key={a.id} onClick={() => { onChange(a.id); setOpen(false); }}
+                  className={`w-full text-left px-3 py-2 rounded-lg hover:bg-gray-50 ${value === a.id ? "bg-indigo-50" : ""}`}>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-xs text-indigo-600 font-semibold">{a.code}</span>
+                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-semibold ${TYPE_COLORS[a.type] ?? "bg-gray-100 text-gray-600"}`}>{a.type}</span>
+                  </div>
+                  <div className="text-sm text-gray-800">{a.name}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 
 function BPSelector({ bps, value, onChange }: { bps: BP[]; value: string; onChange: (id: string) => void }) {
   const [search, setSearch] = useState("");
@@ -81,7 +138,9 @@ function BPSelector({ bps, value, onChange }: { bps: BP[]; value: string; onChan
 export default function GeneralLedger() {
   const [dateFrom, setDateFrom] = useState(() => { const d = new Date(); d.setDate(1); d.setMonth(0); return d.toISOString().slice(0, 10); });
   const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
+  const [glMode, setGlMode] = useState<"transactions" | "accounts">("transactions");
   const [bpId, setBpId] = useState("");
+  const [accountId, setAccountId] = useState("");
   const [fetchTrigger, setFetchTrigger] = useState(0);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const ps = usePrintSettings();
@@ -91,11 +150,22 @@ export default function GeneralLedger() {
     queryFn: () => api.get("/business-partners?limit=500").then((r: any) => r.data?.data ?? r.data),
   });
 
+  const { data: allAccounts = [] } = useQuery<Account[]>({
+    queryKey: ["accounts-gl"],
+    queryFn: () => api.get("/accounts").then((r: any) => r.data),
+    enabled: glMode === "accounts",
+  });
+
   const params = new URLSearchParams({ dateFrom, dateTo });
-  if (bpId) params.set("bpId", bpId);
+  if (glMode === "accounts") {
+    params.set("mode", "accounts");
+    if (accountId) params.set("accountId", accountId);
+  } else {
+    if (bpId) params.set("bpId", bpId);
+  }
 
   const { data, isLoading, isError, error } = useQuery<any>({
-    queryKey: ["general-ledger", dateFrom, dateTo, bpId, fetchTrigger],
+    queryKey: ["general-ledger", glMode, dateFrom, dateTo, bpId, accountId, fetchTrigger],
     queryFn: () => api.get(`/reports/general-ledger?${params}`).then((r: any) => r.data),
     enabled: fetchTrigger > 0,
     retry: false,
@@ -138,13 +208,36 @@ export default function GeneralLedger() {
         )}
       </div>
 
+      {/* Mode Tabs */}
+      <div className="flex gap-1 mb-4 bg-white border border-gray-100 rounded-xl p-1 w-fit">
+        {([
+          { key: "transactions", label: "Transaction Ledger", desc: "Cash, MPESA, AR, AP" },
+          { key: "accounts",     label: "Account Ledger",     desc: "Journal entries by account" },
+        ] as const).map(tab => (
+          <button key={tab.key}
+            onClick={() => { setGlMode(tab.key); setFetchTrigger(0); setExpanded({}); }}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${glMode === tab.key ? "bg-indigo-600 text-white shadow-sm" : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"}`}
+          >
+            {tab.label}
+            <span className={`block text-[10px] font-normal ${glMode === tab.key ? "text-indigo-200" : "text-gray-400"}`}>{tab.desc}</span>
+          </button>
+        ))}
+      </div>
+
       {/* Filters */}
       <div className="bg-white rounded-xl border border-gray-100 p-4 mb-5">
         <div className="flex flex-wrap items-end gap-4">
-          <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Business Partner</label>
-            <BPSelector bps={allBPs} value={bpId} onChange={setBpId} />
-          </div>
+          {glMode === "transactions" ? (
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">Business Partner</label>
+              <BPSelector bps={allBPs} value={bpId} onChange={setBpId} />
+            </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">Account</label>
+              <AccountSelector accounts={allAccounts} value={accountId} onChange={setAccountId} />
+            </div>
+          )}
           <div>
             <label className="block text-xs font-medium text-gray-600 mb-1">From</label>
             <DatePicker value={dateFrom} onChange={setDateFrom} />
@@ -160,7 +253,7 @@ export default function GeneralLedger() {
             Run Report
           </button>
         </div>
-        {bpId && data?.bp && (
+        {glMode === "transactions" && bpId && data?.bp && (
           <div className="mt-3 flex items-center gap-2">
             <Users size={12} className="text-indigo-400" />
             <span className="text-xs text-indigo-700 font-medium">{data.bp.name}</span>
