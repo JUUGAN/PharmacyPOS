@@ -18,7 +18,7 @@ interface PurchaseOrder {
   branchId: string; branch?: { name: string };
   date: string; expectedDate?: string; notes?: string;
   _count?: { items: number };
-  items?: Array<{ id: string; item?: { name: string; code: string; uom?: { code: string } }; quantity: number; unitCost: number; received: number }>;
+  items?: Array<{ id: string; item?: { id: string; name: string; code: string; uom?: { code: string } }; quantity: number; unitCost: number; received: number }>;
 }
 
 const STATUS_COLORS: Record<string, string> = {
@@ -207,6 +207,7 @@ function POEditor({ onClose }: { onClose: () => void }) {
 // ─── PO Detail View ───────────────────────────────────────────────────────────
 
 function PODetail({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
+  const navigate = useNavigate();
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
       <div className="bg-white rounded-xl shadow-2xl w-full max-w-3xl mx-4 max-h-[90vh] flex flex-col">
@@ -243,7 +244,7 @@ function PODetail({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
                   <td className="px-3 py-2 text-xs text-gray-400">{i + 1}</td>
                   <td className="px-3 py-2">
                     <div className="font-mono text-xs text-teal-700">{item.item?.code}</div>
-                    <div className="text-sm">{item.item?.name}</div>
+                    <button onClick={() => navigate(`/reports/stock-ledger?item=${item.item?.id}`, { state: { returnTo: `/purchasing/purchase-orders?open=${po.poNo}`, returnLabel: "Purchase Order" } })} className="text-sm text-teal-700 hover:underline text-left">{item.item?.name}</button>
                   </td>
                   <td className="px-3 py-2 text-sm text-gray-500">{item.item?.uom?.code}</td>
                   <td className="px-3 py-2 text-right">{item.quantity}</td>

@@ -289,7 +289,7 @@ function SIDetail({ siId, onClose }: { siId: string; onClose: () => void }) {
                 <tr key={it.id} className="border-b border-gray-100">
                   <td className="px-3 py-2">
                     <div className="font-mono text-xs text-teal-700">{it.item?.code}</div>
-                    <div className="text-sm font-medium">{it.item?.name}</div>
+                    <button onClick={() => navigate(`/reports/stock-ledger?item=${it.item?.id}`, { state: { returnTo: `/purchasing/supplier-invoices?open=${si.invoiceNo}`, returnLabel: "Supplier Invoice" } })} className="text-sm font-medium text-teal-700 hover:underline text-left">{it.item?.name}</button>
                   </td>
                   <td className="px-3 py-2 text-right">{it.quantity}</td>
                   <td className="px-3 py-2 text-right">{fmt(it.unitCost)}</td>

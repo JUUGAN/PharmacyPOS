@@ -16,7 +16,7 @@ interface InvoiceItem {
   taxRate: number;
   lineTotal: number;
   batchNo?: string;
-  item?: { name: string; code: string; uom?: { code: string } };
+  item?: { id: string; name: string; code: string; uom?: { code: string } };
 }
 
 interface Payment {
@@ -310,7 +310,9 @@ ${full.notes ? `<p style="margin-top:16px;color:#666">Notes: ${full.notes}</p>` 
             <tbody>
               {(full.items ?? []).map(it => (
                 <tr key={it.id} className="border-b border-gray-50">
-                  <td className="px-3 py-2">{it.item?.name}</td>
+                  <td className="px-3 py-2">
+                    <button onClick={() => navigate(`/reports/stock-ledger?item=${it.item?.id}`, { state: { returnTo: `/sales/invoices?open=${full.invoiceNo}`, returnLabel: "Invoice" } })} className="text-left text-teal-700 hover:underline font-medium">{it.item?.name}</button>
+                  </td>
                   <td className="px-3 py-2 text-gray-400 text-xs font-mono">{it.item?.code}</td>
                   <td className="px-3 py-2 text-gray-500">{it.item?.uom?.code}</td>
                   <td className="px-3 py-2 text-right">{it.quantity}</td>

@@ -1267,6 +1267,7 @@ function UoMTab({ uoms }: { uoms: UOM[] }) {
 // ─── Main Items page ──────────────────────────────────────────────────────────
 
 export default function Items() {
+  const navigate = useNavigate();
   const [urlParams] = useSearchParams();
   const auditItemId = urlParams.get("audit") ?? "";
   const [masterTab, setMasterTab] = useState("items");
@@ -1373,7 +1374,9 @@ export default function Items() {
                           <BarChart3 className="h-3 w-3 opacity-60" />
                         </button>
                       </TableCell>
-                      <TableCell className="font-medium max-w-[160px] truncate">{item.name}</TableCell>
+                      <TableCell className="font-medium max-w-[160px] truncate">
+                        <button onClick={() => navigate(`/reports/stock-ledger?item=${item.id}`)} className="text-left text-teal-700 hover:underline font-medium truncate max-w-full">{item.name}</button>
+                      </TableCell>
                       <TableCell className="text-muted-foreground text-xs max-w-[120px] truncate">{item.genericName ?? "—"}</TableCell>
                       <TableCell className="text-xs">
                         <span>{item.category?.name ?? "—"}</span>

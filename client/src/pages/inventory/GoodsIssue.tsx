@@ -199,7 +199,7 @@ export default function GoodsIssue() {
               <tbody>
                 {viewDoc.lines.map((l: any) => (
                   <tr key={l.id} className="border-t hover:bg-gray-50">
-                    <td className="px-3 py-2"><div className="font-medium text-gray-800">{l.item?.name}</div><div className="text-xs text-gray-400">{l.item?.code}</div></td>
+                    <td className="px-3 py-2"><button onClick={() => navigate(`/reports/stock-ledger?item=${l.item?.id}`, { state: { returnTo: `/inventory/goods-issue?open=${openRef}`, returnLabel: "Goods Issue" } })} className="font-medium text-teal-700 hover:underline text-left">{l.item?.name}</button><div className="text-xs text-gray-400">{l.item?.code}</div></td>
                     <td className="px-3 py-2 text-right font-mono text-xs text-gray-500">{l.batchNo ?? "—"}</td>
                     <td className="px-3 py-2 text-right font-semibold text-red-600">{Math.abs(l.quantity).toLocaleString("en-KE", { maximumFractionDigits: 3 })}</td>
                     <td className="px-3 py-2 text-right text-gray-600">{l.costPrice != null ? fmt(l.costPrice) : "—"}</td>

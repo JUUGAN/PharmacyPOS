@@ -210,6 +210,7 @@ function GRNForm({ onClose, onCreated }: GRNFormProps) {
 }
 
 function GRNDetail({ grnId, onClose }: { grnId: string; onClose: () => void }) {
+  const navigate = useNavigate();
   const { data: grn, isLoading } = useQuery({
     queryKey: ["grn", grnId],
     queryFn: () => api.get(`/inventory/grn/${grnId}`).then(r => r.data),
@@ -235,7 +236,9 @@ function GRNDetail({ grnId, onClose }: { grnId: string; onClose: () => void }) {
           <TableBody>
             {grn.items?.map((it: any) => (
               <TableRow key={it.id}>
-                <TableCell className="font-medium">{it.item?.name}</TableCell>
+                <TableCell className="font-medium">
+                  <button onClick={() => navigate(`/reports/stock-ledger?item=${it.item?.id}`, { state: { returnTo: `/inventory/grn?open=${grn.grnNo}`, returnLabel: "GRN" } })} className="text-left text-teal-700 hover:underline font-medium">{it.item?.name}</button>
+                </TableCell>
                 <TableCell className="text-sm text-muted-foreground">{it.item?.uom?.name}</TableCell>
                 <TableCell>{it.quantity} {it.uomFactor > 1 ? `× ${it.uomFactor}` : ""}</TableCell>
                 <TableCell>{fmt(it.unitCost)}</TableCell>
