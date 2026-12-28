@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { Plus, X, LogIn, LogOut, Trash2, TrendingUp, TrendingDown, AlertCircle, DollarSign } from "lucide-react";
+import { DateRangeFilter } from "../../components/DateRangeFilter";
 import api from "../../lib/api";
 import { useAuthStore } from "../../stores/authStore";
 
@@ -109,10 +110,16 @@ const PAY_COLORS: Record<string, string> = {
 
 function OpenInvoicesPanel({ isAdmin }: { isAdmin: boolean }) {
   const [collectInv, setCollectInv] = useState<OpenInvoice | undefined>();
+  const [dateFrom, setDateFrom] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
+
+  const invParams = new URLSearchParams();
+  if (dateFrom) invParams.set("dateFrom", dateFrom);
+  if (dateTo) invParams.set("dateTo", dateTo);
 
   const { data: invoices = [], isLoading } = useQuery<OpenInvoice[]>({
-    queryKey: ["cashier-open-invoices"],
-    queryFn: () => api.get("/cashier/open-invoices").then(r => r.data),
+    queryKey: ["cashier-open-invoices", dateFrom, dateTo],
+    queryFn: () => api.get(`/cashier/open-invoices?${invParams.toString()}`).then(r => r.data),
     refetchInterval: 30000,
   });
 
@@ -120,6 +127,9 @@ function OpenInvoicesPanel({ isAdmin }: { isAdmin: boolean }) {
 
   return (
     <div>
+      <div className="mb-4">
+        <DateRangeFilter from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
+      </div>
       <div className="flex items-center justify-between mb-3">
         <p className="text-sm text-gray-500">{invoices.length} open invoice{invoices.length !== 1 ? "s" : ""}</p>
         {!isAdmin && (

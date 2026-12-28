@@ -307,7 +307,8 @@ function ItemFormDialog({ item, cats, uoms, taxes, groups, uomGroups, pricelists
         <form id="item-form" onSubmit={handleSave} className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
             <Field label="Item Code" required error={errors.code?.message as string}>
-              <Input {...register("code", { required: "Required" })} placeholder="AMOX500" />
+              <Input {...register("code", { required: "Required" })} placeholder="AMOX500"
+                readOnly={!!item} className={item ? "bg-gray-100 cursor-not-allowed select-none" : ""} />
             </Field>
             <Field label="Barcode / Scan">
               <Input {...register("barcode")} placeholder="EAN / UPC" />

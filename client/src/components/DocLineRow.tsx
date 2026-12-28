@@ -236,6 +236,8 @@ export function AddItemRow({ onAdd, forPurchase = false, colSpan = 10 }: {
 }) {
   const [q, setQ] = useState("");
   const [showDrop, setShowDrop] = useState(false);
+  const [dropRect, setDropRect] = useState<{ top: number; left: number; width: number } | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const ref = useRef<HTMLDivElement>(null);
 
   const { data: results = [] } = useQuery<SearchItem[]>({
@@ -249,6 +251,14 @@ export function AddItemRow({ onAdd, forPurchase = false, colSpan = 10 }: {
     document.addEventListener("mousedown", h);
     return () => document.removeEventListener("mousedown", h);
   }, []);
+
+  function openDrop() {
+    if (inputRef.current) {
+      const r = inputRef.current.getBoundingClientRect();
+      setDropRect({ top: r.bottom + 4, left: r.left, width: Math.max(r.width, 384) });
+    }
+    setShowDrop(true);
+  }
 
   function pickItem(it: SearchItem) {
     const baseUom = forPurchase && it.purchaseUom ? it.purchaseUom : it.uom;
@@ -272,19 +282,28 @@ export function AddItemRow({ onAdd, forPurchase = false, colSpan = 10 }: {
   return (
     <tr className="bg-gray-50 border-t border-gray-200">
       <td colSpan={colSpan} className="px-3 py-2">
-        <div className="flex items-center gap-2">
+        <div ref={ref} className="flex items-center gap-2">
           <span className="text-xs font-medium text-gray-500 whitespace-nowrap">Add item</span>
-          <div ref={ref} className="relative flex-1">
+          <div className="relative flex-1">
             <input
+              ref={inputRef}
               className="w-full border border-gray-200 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400 bg-white"
-              placeholder="Scan a barcode or type item code / name, then Enter"
+              placeholder="Scan a barcode or type item code / name…"
               value={q}
-              onChange={e => { setQ(e.target.value); setShowDrop(true); }}
-              onFocus={() => q.length >= 1 && setShowDrop(true)}
-              onKeyDown={e => { if (e.key === "Escape") { setQ(""); setShowDrop(false); } }}
+              onChange={e => { setQ(e.target.value); openDrop(); }}
+              onFocus={() => q.length >= 1 && openDrop()}
+              onKeyDown={e => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (results.length === 1) { pickItem(results[0]); }
+                  else { openDrop(); }
+                }
+                if (e.key === "Escape") { setQ(""); setShowDrop(false); }
+              }}
             />
-            {showDrop && results.length > 0 && (
-              <div className="absolute z-50 mt-1 left-0 w-96 bg-white border border-gray-200 rounded shadow-lg max-h-64 overflow-y-auto">
+            {showDrop && results.length > 0 && dropRect && (
+              <div style={{ position: "fixed", zIndex: 9999, top: dropRect.top, left: dropRect.left, minWidth: dropRect.width, maxWidth: 480 }}
+                className="bg-white border border-gray-200 rounded shadow-lg max-h-64 overflow-y-auto">
                 {results.map(it => (
                   <div key={it.id}
                     className="px-3 py-2 hover:bg-teal-50 cursor-pointer text-sm border-b border-gray-100 last:border-0 flex items-center gap-2"
@@ -297,7 +316,7 @@ export function AddItemRow({ onAdd, forPurchase = false, colSpan = 10 }: {
               </div>
             )}
           </div>
-          <button type="button" onClick={() => setShowDrop(v => !v)}
+          <button type="button" onClick={() => openDrop()}
             className="flex items-center gap-1 px-3 py-1.5 border border-gray-200 rounded text-xs text-gray-600 hover:bg-white bg-white">
             <Search size={12} /> Search
           </button>

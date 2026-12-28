@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { FileText, Truck, Receipt, Download } from "lucide-react";
 import { Button, Input, Select, Field, Spinner, Badge } from "@/components/ui";
 import api from "@/lib/api";
-import { fmt, fmtDate } from "@/lib/utils";
+import { fmt, fmtDate, today } from "@/lib/utils";
+import { DateRangeFilter } from "@/components/DateRangeFilter";
 
 const statusColors: Record<string, any> = {
   DRAFT: "default", SUBMITTED: "warning", PARTIAL: "warning",
@@ -32,10 +33,7 @@ function StatCard({ icon: Icon, label, count, total, color }: {
 }
 
 export default function PurchasesReport() {
-  const today = new Date().toISOString().slice(0, 10);
-  const firstOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10);
-
-  const [from, setFrom] = useState(firstOfMonth);
+  const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
   const [supplierId, setSupplierId] = useState("");
   const [branchId, setBranchId] = useState("");
@@ -93,13 +91,9 @@ export default function PurchasesReport() {
       </div>
 
       {/* Filters */}
-      <div className="bg-white rounded-xl border p-4 grid grid-cols-4 gap-4">
-        <Field label="From">
-          <Input type="date" value={from} onChange={e => setFrom(e.target.value)} />
-        </Field>
-        <Field label="To">
-          <Input type="date" value={to} onChange={e => setTo(e.target.value)} />
-        </Field>
+      <div className="bg-white rounded-xl border p-4 space-y-3">
+        <DateRangeFilter from={from} to={to} onChange={(f, t) => { setFrom(f); setTo(t); }} />
+        <div className="grid grid-cols-2 gap-4">
         <Field label="Supplier">
           <Select value={supplierId} onChange={e => setSupplierId(e.target.value)}>
             <option value="">All Suppliers</option>
@@ -112,6 +106,7 @@ export default function PurchasesReport() {
             {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
           </Select>
         </Field>
+        </div>
       </div>
 
       {isLoading ? (

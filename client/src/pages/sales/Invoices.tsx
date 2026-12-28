@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams, useNavigate } from "react-router-dom";
+import { DateRangeFilter } from "../../components/DateRangeFilter";
 import { Search, Eye, X, Plus, AlertTriangle, DollarSign, Ban, ChevronLeft } from "lucide-react";
 import api from "../../lib/api";
 import { DocLine, ARLineRow, AR_COLS, AddItemRow, DocSummaryBar, computeTotals } from "../../components/DocLineRow";
@@ -557,9 +558,9 @@ function InvoiceEditor({ onClose }: { onClose: () => void }) {
                     onUpdate={updated => setLines(prev => prev.map(x => x._key === updated._key ? updated : x))}
                     onRemove={() => setLines(prev => prev.filter(x => x._key !== l._key))} />
                 ))}
+              <AddItemRow onAdd={newLine => setLines(prev => [...prev, newLine])} colSpan={10} />
             </tbody>
           </table>
-          <AddItemRow onAdd={newLine => setLines(prev => [...prev, newLine])} colSpan={10} />
         </div>
 
         {/* Payments + Summary */}
@@ -614,8 +615,8 @@ export default function Invoices() {
   const [dSearch, setDSearch] = useState(() => openParam || "");
   const [status, setStatus] = useState("ALL");
   const [payStatus, setPayStatus] = useState("ALL");
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
+  const [dateFrom, setDateFrom] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [viewInv, setViewInv] = useState<Invoice | undefined>();
   const [showEditor, setShowEditor] = useState(false);
   const [autoOpened, setAutoOpened] = useState(false);
@@ -680,10 +681,7 @@ export default function Invoices() {
           <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
           <input className="pl-8 pr-3 py-1.5 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-teal-400 w-48" placeholder="Search…" value={search} onChange={e => setSearch(e.target.value)} />
         </div>
-        <input type="date" className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400" value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
-        <span className="text-gray-400 text-sm">to</span>
-        <input type="date" className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400" value={dateTo} onChange={e => setDateTo(e.target.value)} />
-        {(dateFrom || dateTo) && <button onClick={() => { setDateFrom(""); setDateTo(""); }} className="text-xs text-gray-400 hover:text-red-500">Clear</button>}
+        <DateRangeFilter from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
       </div>
 
       {/* Table */}

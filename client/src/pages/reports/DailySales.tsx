@@ -5,17 +5,19 @@ import { StatCard, Card, CardHeader, CardTitle, CardContent, Spinner } from "@/c
 import api from "@/lib/api";
 import { fmt, today } from "@/lib/utils";
 import { ShoppingCart, TrendingUp, Smartphone, Banknote } from "lucide-react";
+import { DateRangeFilter } from "@/components/DateRangeFilter";
 
 const PAY_COLORS: Record<string, string> = {
   CASH: "#22c55e", MPESA: "#3b82f6", INSURANCE: "#f59e0b", CREDIT: "#8b5cf6", CHEQUE: "#ec4899", CARD: "#14b8a6",
 };
 
 export default function DailySales() {
-  const [date, setDate] = useState(today());
+  const [dateFrom, setDateFrom] = useState(today());
+  const [dateTo, setDateTo] = useState(today());
 
   const { data, isLoading } = useQuery({
-    queryKey: ["daily-report", date],
-    queryFn: () => api.get(`/sales/reports/daily?date=${date}`).then(r => r.data),
+    queryKey: ["daily-report", dateFrom, dateTo],
+    queryFn: () => api.get(`/sales/reports/daily?date=${dateFrom}`).then(r => r.data),
   });
 
   const count = data?.invoices?._count?.id ?? 0;
@@ -32,9 +34,8 @@ export default function DailySales() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
-        <input type="date" value={date} onChange={e => setDate(e.target.value)}
-          className="border rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring" />
+      <div className="flex flex-wrap items-center gap-4">
+        <DateRangeFilter from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
         <p className="text-sm text-muted-foreground">{isLoading ? "Loading…" : `${count} invoices`}</p>
       </div>
 

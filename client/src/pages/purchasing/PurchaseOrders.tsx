@@ -4,6 +4,7 @@ import { Plus, Eye, Send, XCircle, FileText, ChevronLeft } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import api from "../../lib/api";
 import { DocLine, APLineRow, AddItemRow, DocSummaryBar, computeTotals } from "../../components/DocLineRow";
+import { DateRangeFilter } from "../../components/DateRangeFilter";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -185,9 +186,9 @@ function POEditor({ onClose }: { onClose: () => void }) {
                     onRemove={() => setLines(prev => prev.filter(x => x._key !== l._key))}
                     showBatch={false} />
                 ))}
+              <AddItemRow onAdd={newLine => setLines(prev => [...prev, newLine])} forPurchase colSpan={8} />
             </tbody>
           </table>
-          <AddItemRow onAdd={newLine => setLines(prev => [...prev, newLine])} forPurchase colSpan={8} />
         </div>
 
         <DocSummaryBar lines={lines} error={save.isError ? ((save.error as any)?.response?.data?.error ?? "Error saving") : null}>
@@ -268,8 +269,14 @@ export default function PurchaseOrders() {
   const navigate = useNavigate();
   const [showEditor, setShowEditor] = useState(false);
   const [viewPO, setViewPO] = useState<PurchaseOrder | null>(null);
+  const [dateFrom, setDateFrom] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
 
-  const { data: posData } = useQuery({ queryKey: ["purchase-orders"], queryFn: () => api.get("/purchase-orders").then(r => r.data) });
+  const poParams = new URLSearchParams();
+  if (dateFrom) poParams.set("dateFrom", dateFrom);
+  if (dateTo) poParams.set("dateTo", dateTo);
+
+  const { data: posData } = useQuery({ queryKey: ["purchase-orders", dateFrom, dateTo], queryFn: () => api.get(`/purchase-orders?${poParams.toString()}`).then(r => r.data) });
 
   const submitPO = useMutation({
     mutationFn: (id: string) => api.post(`/purchase-orders/${id}/submit`),
@@ -298,6 +305,10 @@ export default function PurchaseOrders() {
           className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium">
           <Plus size={16} /> New LPO
         </button>
+      </div>
+
+      <div className="mb-4">
+        <DateRangeFilter from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
       </div>
 
       <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">

@@ -5,14 +5,16 @@ import api from "@/lib/api";
 import type { Invoice } from "@/lib/api";
 import { fmt, fmtDateTime, today } from "@/lib/utils";
 import { ShoppingCart } from "lucide-react";
+import { DateRangeFilter } from "@/components/DateRangeFilter";
 
 export default function SalesHistory() {
   const [search, setSearch] = useState("");
-  const [date, setDate] = useState(today());
+  const [dateFrom, setDateFrom] = useState(today());
+  const [dateTo, setDateTo] = useState(today());
 
   const { data, isLoading } = useQuery({
-    queryKey: ["sales-history", date, search],
-    queryFn: () => api.get("/sales", { params: { date, search, limit: 100 } }).then(r => r.data as { data: Invoice[]; total: number }),
+    queryKey: ["sales-history", dateFrom, dateTo, search],
+    queryFn: () => api.get("/sales", { params: { dateFrom, dateTo, search, limit: 100 } }).then(r => r.data as { data: Invoice[]; total: number }),
   });
 
   const statusColors: Record<string, any> = { POSTED: "success", DRAFT: "secondary", CANCELLED: "destructive" };
@@ -21,7 +23,7 @@ export default function SalesHistory() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <input type="date" value={date} onChange={e => setDate(e.target.value)} className="border rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring" />
+        <DateRangeFilter from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
         <Input className="w-64" placeholder="Search invoice no, customer…" value={search} onChange={e => setSearch(e.target.value)} />
         <span className="text-sm text-muted-foreground ml-auto">{data?.total ?? 0} invoices</span>
       </div>
