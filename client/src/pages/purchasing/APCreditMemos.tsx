@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, X, Search, ChevronDown, ChevronRight, FileText } from "lucide-react";
 import api from "../../lib/api";
+import { DateRangeFilter } from "../../components/DateRangeFilter";
 
 interface Supplier { id: string; code: string; name: string; }
 interface Branch { id: string; name: string; }
@@ -276,8 +277,8 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
 export default function APCreditMemos() {
   const [showCreate, setShowCreate] = useState(false);
   const [search, setSearch] = useState("");
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
+  const [dateFrom, setDateFrom] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
 
   const qparams = new URLSearchParams();
   if (search) qparams.set("search", search);
@@ -302,11 +303,13 @@ export default function APCreditMemos() {
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 mb-4">
-        <div className="relative">
+      <div className="mb-4 space-y-2">
+        <div className="relative w-56">
           <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input className="pl-8 pr-3 py-1.5 border border-gray-200 rounded-lg text-sm w-56 focus:outline-none focus:ring-2 focus:ring-orange-400" placeholder="Search…" value={search} onChange={e => setSearch(e.target.value)} />
+          <input className="pl-8 pr-3 py-1.5 border border-gray-200 rounded-lg text-sm w-full focus:outline-none focus:ring-2 focus:ring-orange-400" placeholder="Search" value={search} onChange={e => setSearch(e.target.value)} />
         </div>
+        <DateRangeFilter from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
+      </div>
         <input type="date" className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
         <span className="text-gray-400 text-sm">to</span>
         <input type="date" className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" value={dateTo} onChange={e => setDateTo(e.target.value)} />

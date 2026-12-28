@@ -261,7 +261,7 @@ function EntryDialog({ shiftId, defaultType, onClose }: { shiftId: string; defau
 function OpenShiftDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const { register, handleSubmit } = useForm({ defaultValues: { branchId: "", openingBalance: "0", notes: "" } });
-  const { data: branches } = useQuery<Branch[]>({ queryKey: ["branches"], queryFn: () => api.get("/branches").then(r => r.data) });
+  const { data: branches } = useQuery<Branch[]>({ queryKey: ["branches"], queryFn: () => api.get("/branches").then(r => r.data), staleTime: 0 });
 
   const open = useMutation({
     mutationFn: (body: any) => api.post("/cashier/shifts/open", { ...body, openingBalance: Number(body.openingBalance) }),
