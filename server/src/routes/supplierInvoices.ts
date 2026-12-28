@@ -183,12 +183,61 @@ router.put("/:id", async (req, res) => {
 
 router.post("/:id/post", async (req, res) => {
   const userId = req.user?.userId;
-  const invoice = await prisma.supplierInvoice.findUniqueOrThrow({ where: { id: req.params.id } });
+  const invoice = await prisma.supplierInvoice.findUniqueOrThrow({
+    where: { id: req.params.id },
+    include: {
+      items: true,
+      branch: { include: { warehouses: { where: { isDefault: true } } } },
+    },
+  });
   if (invoice.status === "POSTED") return res.status(400).json({ error: "Already posted" });
 
-  await prisma.supplierInvoice.update({
-    where: { id: req.params.id },
-    data: { status: "POSTED", postedById: userId },
+  const warehouse = invoice.branch.warehouses[0];
+  if (!warehouse) return res.status(400).json({ error: "No default warehouse for this branch" });
+
+  await prisma.$transaction(async (tx) => {
+    for (const item of invoice.items) {
+      if (item.batchNo) {
+        const existing = await tx.stockBatch.findFirst({
+          where: { batchNo: item.batchNo, itemId: item.itemId, warehouseId: warehouse.id },
+        });
+        if (existing) {
+          await tx.stockBatch.update({
+            where: { id: existing.id },
+            data: { quantity: existing.quantity + item.quantity, costPrice: item.unitCost },
+          });
+        } else {
+          await tx.stockBatch.create({
+            data: {
+              batchNo: item.batchNo,
+              itemId: item.itemId,
+              warehouseId: warehouse.id,
+              quantity: item.quantity,
+              costPrice: item.unitCost,
+              supplierId: invoice.supplierId,
+              expiryDate: item.expiryDate ?? undefined,
+              mfgDate: item.mfgDate ?? undefined,
+            },
+          });
+        }
+      }
+      await tx.stockMovement.create({
+        data: {
+          type: "PURCHASE",
+          itemId: item.itemId,
+          warehouseId: warehouse.id,
+          quantity: item.quantity,
+          userId,
+          reference: invoice.invoiceNo,
+          batchNo: item.batchNo ?? undefined,
+          costPrice: item.unitCost,
+        },
+      });
+    }
+    await tx.supplierInvoice.update({
+      where: { id: invoice.id },
+      data: { status: "POSTED", postedById: userId },
+    });
   });
   res.json({ success: true });
 });
