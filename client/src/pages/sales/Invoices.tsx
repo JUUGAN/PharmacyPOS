@@ -1,8 +1,9 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams, useNavigate } from "react-router-dom";
-import { Search, Eye, X, Plus, Printer, AlertTriangle, DollarSign, Ban } from "lucide-react";
+import { Search, Eye, X, Plus, AlertTriangle, DollarSign, Ban, ChevronLeft } from "lucide-react";
 import api from "../../lib/api";
+import { DocLine, ARLineRow, AR_COLS, AddItemRow, DocSummaryBar, computeTotals } from "../../components/DocLineRow";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface InvoiceItem {
@@ -75,7 +76,7 @@ function fmt(n: number) { return n.toLocaleString("en-KE", { minimumFractionDigi
 function fmtDate(d: string) { return new Date(d).toLocaleDateString("en-KE"); }
 
 // ─── Record Payment Dialog ─────────────────────────────────────────────────────
-const PAY_METHODS = ["CASH", "MPESA", "CREDIT", "CHEQUE", "CARD", "INSURANCE"];
+const ALL_PAY_METHODS = ["CASH", "MPESA", "CREDIT", "CHEQUE", "CARD", "INSURANCE"];
 
 function RecordPaymentDialog({ inv, onClose, onSuccess }: { inv: Invoice; onClose: () => void; onSuccess: () => void }) {
   const [method, setMethod] = useState("CASH");
@@ -111,7 +112,7 @@ function RecordPaymentDialog({ inv, onClose, onSuccess }: { inv: Invoice; onClos
           <div>
             <label className="block text-xs font-medium text-gray-600 mb-1">Payment Method</label>
             <div className="flex flex-wrap gap-2">
-              {PAY_METHODS.map(m => (
+              {ALL_PAY_METHODS.map(m => (
                 <button key={m} onClick={() => setMethod(m)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${method === m ? "bg-teal-600 text-white border-teal-600" : "border-gray-200 text-gray-600 hover:border-teal-400"}`}>
                   {m}
@@ -265,7 +266,7 @@ ${full.notes ? `<p style="margin-top:16px;color:#666">Notes: ${full.notes}</p>` 
               </button>
             )}
             <button onClick={handlePrint} className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 text-gray-700 text-xs font-medium rounded-lg hover:bg-gray-200">
-              <Printer size={12} /> Print
+              🖨 Print
             </button>
             {full.status === "POSTED" && (
               <button onClick={() => setShowVoid(true)} className="flex items-center gap-1.5 px-3 py-1.5 bg-red-50 text-red-700 text-xs font-medium rounded-lg hover:bg-red-100 border border-red-200">
@@ -407,10 +408,13 @@ ${full.notes ? `<p style="margin-top:16px;color:#666">Notes: ${full.notes}</p>` 
   );
 }
 
-// ─── New Invoice Line type ────────────────────────────────────────────────────
-interface LineItem { itemId: string; name: string; code: string; uom: string; qty: number; unitPrice: number; discount: number; taxRate: number; }
+// ─── Invoice Editor (full-page) ───────────────────────────────────────────────
 
-function NewInvoiceForm({ onClose, onSuccess }: { onClose: () => void; onSuccess: () => void }) {
+function InvoiceEditor({ onClose }: { onClose: () => void }) {
+  const qc = useQueryClient();
+  const { data: customers } = useQuery<any[]>({ queryKey: ["bp-customers"], queryFn: () => api.get("/business-partners?type=CUSTOMER&limit=500").then(r => r.data.data) });
+  const { data: branches } = useQuery<any[]>({ queryKey: ["branches"], queryFn: () => api.get("/branches").then(r => r.data) });
+
   const [customerId, setCustomerId] = useState("");
   const [branchId, setBranchId] = useState("");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
@@ -418,200 +422,180 @@ function NewInvoiceForm({ onClose, onSuccess }: { onClose: () => void; onSuccess
   const [notes, setNotes] = useState("");
   const [prescriptionNo, setPrescriptionNo] = useState("");
   const [doctorName, setDoctorName] = useState("");
-  const [lines, setLines] = useState<LineItem[]>([]);
+  const [customerQ, setCustomerQ] = useState("");
+  const [showCustomerDrop, setShowCustomerDrop] = useState(false);
+  const [lines, setLines] = useState<DocLine[]>([]);
   const [payments, setPayments] = useState<{ method: string; amount: string; ref: string }[]>([{ method: "CASH", amount: "", ref: "" }]);
-  const [err, setErr] = useState("");
-  const [itemSearch, setItemSearch] = useState("");
-  const [dItemSearch, setDItemSearch] = useState("");
-  const itemRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { const t = setTimeout(() => setDItemSearch(itemSearch), 300); return () => clearTimeout(t); }, [itemSearch]);
+  useEffect(() => { if (!branchId && branches?.[0]?.id) setBranchId(branches[0].id); }, [branches?.[0]?.id]);
 
-  const { data: customers = [] } = useQuery<any[]>({ queryKey: ["customers-list"], queryFn: () => api.get("/business-partners?type=CUSTOMER&limit=200").then(r => r.data) });
-  const { data: branches = [] } = useQuery<any[]>({ queryKey: ["branches-list"], queryFn: () => api.get("/branches").then(r => r.data) });
-  const { data: itemResults } = useQuery<any>({
-    queryKey: ["item-search", dItemSearch],
-    queryFn: () => dItemSearch.length >= 2 ? api.get(`/items?search=${dItemSearch}&limit=10`).then(r => r.data) : Promise.resolve({ data: [] }),
-    enabled: dItemSearch.length >= 2,
-  });
+  const selectedCustomer = customers?.find(c => c.id === customerId);
+  const filteredCustomers = (customers ?? []).filter(c =>
+    !customerQ || c.name.toLowerCase().includes(customerQ.toLowerCase()) || c.code.toLowerCase().includes(customerQ.toLowerCase())
+  ).slice(0, 12);
 
-  const addLine = useCallback((item: any) => {
-    const price = item.price2 ?? item.price1 ?? item.price3 ?? 0;
-    setLines(prev => [...prev, { itemId: item.id, name: item.name, code: item.code, uom: item.uom?.code ?? "", qty: 1, unitPrice: price, discount: 0, taxRate: item.taxRate ?? 0 }]);
-    setItemSearch("");
-    setDItemSearch("");
-    itemRef.current?.focus();
-  }, []);
-
-  const updateLine = (i: number, field: string, val: string | number) => setLines(prev => prev.map((l, idx) => idx === i ? { ...l, [field]: val } : l));
-  const removeLine = (i: number) => setLines(prev => prev.filter((_, idx) => idx !== i));
-
-  const subTotal = lines.reduce((s, l) => s + l.qty * l.unitPrice * (1 - l.discount / 100), 0);
-  const tax = lines.reduce((s, l) => s + l.qty * l.unitPrice * (1 - l.discount / 100) * (l.taxRate / 100), 0);
-  const total = subTotal + tax;
-  const paid = payments.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0);
-  const balance = total - paid;
+  const { lineCount, totalBeforeTax } = computeTotals(lines);
+  const tax = lines.filter(l => l.itemId).reduce((s, l) => s + l.qty * l.price * (1 - l.discount / 100) * (l.taxRate / 100), 0);
+  const grandTotal = totalBeforeTax + tax;
+  const paidAmt = payments.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0);
+  const balance = grandTotal - paidAmt;
 
   const mut = useMutation({
     mutationFn: () => api.post("/sales", {
-      customerId: customerId || undefined,
-      branchId,
-      date,
-      dueDate: dueDate || undefined,
-      notes: notes || undefined,
-      prescriptionNo: prescriptionNo || undefined,
-      doctorName: doctorName || undefined,
-      items: lines.map(l => ({ itemId: l.itemId, quantity: l.qty, unitPrice: l.unitPrice, discount: l.discount, taxRate: l.taxRate })),
+      customerId: customerId || undefined, branchId, date,
+      dueDate: dueDate || undefined, notes: notes || undefined,
+      prescriptionNo: prescriptionNo || undefined, doctorName: doctorName || undefined,
+      items: lines.filter(l => l.itemId).map(l => ({ itemId: l.itemId, uomId: l.uomId, quantity: l.qty, unitPrice: l.price, discount: l.discount, taxRate: l.taxRate })),
       payments: payments.filter(p => parseFloat(p.amount) > 0).map(p => ({ method: p.method, amount: parseFloat(p.amount), ...(p.method === "MPESA" ? { mpesaRef: p.ref } : {}), ...(p.method === "CHEQUE" ? { chequeNo: p.ref } : {}) })),
     }),
-    onSuccess: () => { onSuccess(); onClose(); },
-    onError: (e: any) => setErr(e.response?.data?.error ?? e.message),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["invoices"] }); onClose(); },
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 overflow-y-auto py-6">
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-4xl mx-4">
-        <div className="flex items-center justify-between px-6 py-4 border-b">
-          <h2 className="text-lg font-semibold text-gray-800">New AR Invoice</h2>
-          <button onClick={onClose}><X size={20} className="text-gray-400 hover:text-gray-600" /></button>
+    <div className="min-h-full flex flex-col bg-white">
+      {/* Top bar */}
+      <div className="flex items-center justify-between px-6 py-3 border-b border-teal-200 bg-teal-50">
+        <div className="flex items-center gap-3">
+          <button onClick={onClose} className="flex items-center gap-1 text-sm text-gray-600 hover:text-teal-700 font-medium">
+            <ChevronLeft size={16} />
+            <span className="text-teal-700 underline-offset-2 hover:underline">Invoices</span>
+          </button>
+          <span className="text-gray-300">│</span>
+          <span className="text-sm font-semibold text-gray-700">New AR Invoice</span>
         </div>
-        <div className="p-6 space-y-5">
-          {/* Header fields */}
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Customer</label>
-              <select value={customerId} onChange={e => setCustomerId(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400">
-                <option value="">Walk-in</option>
-                {customers.map((c: any) => <option key={c.id} value={c.id}>{c.name} ({c.code})</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Branch *</label>
-              <select value={branchId} onChange={e => setBranchId(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400">
-                <option value="">Select branch…</option>
-                {branches.map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Date *</label>
-              <input type="date" value={date} onChange={e => setDate(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Due Date</label>
-              <input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Prescription #</label>
-              <input value={prescriptionNo} onChange={e => setPrescriptionNo(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Doctor</label>
-              <input value={doctorName} onChange={e => setDoctorName(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400" />
-            </div>
-          </div>
+        <div className="flex items-center gap-2">
+          <button onClick={onClose} className="px-4 py-1.5 text-sm border border-gray-200 bg-white rounded text-gray-600 hover:bg-gray-50">Clear</button>
+          <button onClick={() => mut.mutate()} disabled={mut.isPending || !lineCount || !branchId}
+            className="px-5 py-1.5 text-sm bg-teal-600 text-white rounded hover:bg-teal-700 disabled:opacity-50 font-medium">
+            {mut.isPending ? "Posting…" : "Post invoice"}
+          </button>
+        </div>
+      </div>
 
-          {/* Item search */}
-          <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Add Item</label>
-            <div className="relative">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input ref={itemRef} value={itemSearch} onChange={e => setItemSearch(e.target.value)} placeholder="Search by name or code…"
-                className="w-full pl-9 pr-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-teal-400" />
-              {(itemResults?.data ?? []).length > 0 && itemSearch.length >= 2 && (
-                <div className="absolute z-10 mt-1 w-full bg-white border border-gray-200 rounded-xl shadow-lg max-h-56 overflow-y-auto">
-                  {itemResults!.data.map((item: any) => (
-                    <button key={item.id} onMouseDown={() => addLine(item)}
-                      className="w-full flex items-center justify-between px-4 py-2.5 hover:bg-teal-50 text-sm transition text-left">
-                      <span><span className="font-medium">{item.name}</span> <span className="text-gray-400 text-xs">{item.code}</span></span>
-                      <span className="text-teal-600 font-medium">KSh {fmt(item.price2 ?? item.price1 ?? item.price3 ?? 0)}</span>
-                    </button>
+      {/* Partner Header */}
+      <div className="border-b border-gray-200 px-6 py-4 bg-white">
+        <div className="grid grid-cols-12 gap-x-4 gap-y-3">
+          <div className="col-span-5">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Customer</label>
+            <div className="relative flex gap-2">
+              <input
+                className="flex-1 border border-gray-300 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400"
+                placeholder="Code, name or phone"
+                value={customerQ}
+                onChange={e => { setCustomerQ(e.target.value); setShowCustomerDrop(true); if (!e.target.value) setCustomerId(""); }}
+                onFocus={() => setShowCustomerDrop(true)}
+                onBlur={() => setTimeout(() => setShowCustomerDrop(false), 150)}
+              />
+              <button type="button" onClick={() => setShowCustomerDrop(v => !v)}
+                className="px-3 py-1.5 border border-gray-300 rounded text-sm text-gray-600 hover:bg-gray-50 bg-white">Search</button>
+              {showCustomerDrop && filteredCustomers.length > 0 && (
+                <div className="absolute z-50 top-full left-0 mt-1 w-80 bg-white border border-gray-200 rounded shadow-lg max-h-56 overflow-y-auto">
+                  <div className="px-3 py-1.5 border-b cursor-pointer hover:bg-gray-50 text-sm text-gray-500 italic"
+                    onMouseDown={() => { setCustomerId(""); setCustomerQ(""); setShowCustomerDrop(false); }}>— Walk-in customer —</div>
+                  {filteredCustomers.map((c: any) => (
+                    <div key={c.id} className="px-3 py-2 hover:bg-teal-50 cursor-pointer text-sm border-b border-gray-100 last:border-0"
+                      onMouseDown={() => { setCustomerId(c.id); setCustomerQ(c.name); setShowCustomerDrop(false); }}>
+                      <span className="font-mono text-xs text-gray-400 mr-2">{c.code}</span><span className="font-medium">{c.name}</span>
+                    </div>
                   ))}
                 </div>
               )}
             </div>
           </div>
-
-          {/* Lines table */}
-          {lines.length > 0 && (
-            <table className="w-full text-sm border-collapse">
-              <thead className="bg-gray-50">
-                <tr>
-                  <th className="text-left px-3 py-2 text-xs text-gray-500 border-b">Item</th>
-                  <th className="text-right px-3 py-2 text-xs text-gray-500 border-b w-20">Qty</th>
-                  <th className="text-right px-3 py-2 text-xs text-gray-500 border-b w-28">Unit Price</th>
-                  <th className="text-right px-3 py-2 text-xs text-gray-500 border-b w-20">Disc%</th>
-                  <th className="text-right px-3 py-2 text-xs text-gray-500 border-b w-28">Total</th>
-                  <th className="w-10 border-b"></th>
-                </tr>
-              </thead>
-              <tbody>
-                {lines.map((l, i) => (
-                  <tr key={i} className="border-b border-gray-50">
-                    <td className="px-3 py-2">
-                      <div className="font-medium">{l.name}</div>
-                      <div className="text-gray-400 text-xs font-mono">{l.code} · {l.uom}</div>
-                    </td>
-                    <td className="px-2 py-1">
-                      <input type="number" min="0.01" step="1" value={l.qty} onChange={e => updateLine(i, "qty", parseFloat(e.target.value) || 0)} className="w-full text-right border border-gray-200 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400" />
-                    </td>
-                    <td className="px-2 py-1">
-                      <input type="number" min="0" step="0.01" value={l.unitPrice} onChange={e => updateLine(i, "unitPrice", parseFloat(e.target.value) || 0)} className="w-full text-right border border-gray-200 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400" />
-                    </td>
-                    <td className="px-2 py-1">
-                      <input type="number" min="0" max="100" value={l.discount} onChange={e => updateLine(i, "discount", parseFloat(e.target.value) || 0)} className="w-full text-right border border-gray-200 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400" />
-                    </td>
-                    <td className="px-3 py-2 text-right font-medium">{fmt(l.qty * l.unitPrice * (1 - l.discount / 100))}</td>
-                    <td className="px-2 py-2 text-center"><button onClick={() => removeLine(i)} className="text-gray-300 hover:text-red-500"><X size={14} /></button></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-
-          {lines.length === 0 && <div className="text-center py-8 text-gray-400 text-sm border-2 border-dashed rounded-xl">No items added yet</div>}
-
-          {/* Totals + Payments */}
-          {lines.length > 0 && (
-            <div className="grid grid-cols-2 gap-6">
-              <div>
-                <h4 className="text-xs font-semibold text-gray-500 uppercase mb-3">Payments</h4>
-                {payments.map((p, i) => (
-                  <div key={i} className="flex gap-2 mb-2">
-                    <select value={p.method} onChange={e => setPayments(prev => prev.map((pp, ii) => ii === i ? { ...pp, method: e.target.value } : pp))}
-                      className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm flex-shrink-0 focus:outline-none focus:ring-1 focus:ring-teal-400">
-                      {PAY_METHODS.map(m => <option key={m}>{m}</option>)}
-                    </select>
-                    <input type="number" min="0" step="0.01" placeholder="Amount" value={p.amount}
-                      onChange={e => setPayments(prev => prev.map((pp, ii) => ii === i ? { ...pp, amount: e.target.value } : pp))}
-                      className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-sm text-right focus:outline-none focus:ring-1 focus:ring-teal-400" />
-                    {payments.length > 1 && <button onClick={() => setPayments(prev => prev.filter((_, ii) => ii !== i))} className="text-gray-300 hover:text-red-500"><X size={14} /></button>}
-                  </div>
-                ))}
-                <button onClick={() => setPayments(prev => [...prev, { method: "CASH", amount: "", ref: "" }])} className="text-xs text-teal-600 hover:text-teal-700">+ Add payment line</button>
-              </div>
-              <div className="text-sm space-y-1.5">
-                <div className="flex justify-between text-gray-500"><span>Subtotal</span><span>KSh {fmt(subTotal)}</span></div>
-                {tax > 0 && <div className="flex justify-between text-gray-500"><span>VAT</span><span>KSh {fmt(tax)}</span></div>}
-                <div className="flex justify-between font-bold text-gray-800 border-t pt-1.5"><span>Total</span><span>KSh {fmt(total)}</span></div>
-                <div className="flex justify-between text-green-600"><span>Paid</span><span>KSh {fmt(paid)}</span></div>
-                <div className={`flex justify-between font-semibold ${balance > 0.01 ? "text-red-600" : "text-gray-400"}`}><span>Balance</span><span>KSh {fmt(balance)}</span></div>
-              </div>
+          <div className="col-span-4">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Customer name</label>
+            <div className="border border-gray-200 rounded px-3 py-1.5 text-sm bg-gray-50 min-h-[34px] font-semibold text-gray-800">
+              {selectedCustomer?.name ?? <span className="text-gray-400 font-normal">No customer selected</span>}
             </div>
-          )}
-
-          <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Notes</label>
-            <input value={notes} onChange={e => setNotes(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400" />
           </div>
-
-          {err && <p className="text-red-600 text-sm">{err}</p>}
+          <div className="col-span-3">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Branch *</label>
+            <select value={branchId} onChange={e => setBranchId(e.target.value)}
+              className="w-full border border-gray-300 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400 bg-gray-50 font-semibold">
+              {(branches ?? []).map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+          </div>
+          {/* Row 2 */}
+          <div className="col-span-2">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Date *</label>
+            <input type="date" value={date} onChange={e => setDate(e.target.value)}
+              className="w-full border border-gray-200 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400" />
+          </div>
+          <div className="col-span-2">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Due Date</label>
+            <input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)}
+              className="w-full border border-gray-200 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400" />
+          </div>
+          <div className="col-span-2">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Prescription #</label>
+            <input value={prescriptionNo} onChange={e => setPrescriptionNo(e.target.value)}
+              className="w-full border border-gray-200 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400" />
+          </div>
+          <div className="col-span-2">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Doctor</label>
+            <input value={doctorName} onChange={e => setDoctorName(e.target.value)}
+              className="w-full border border-gray-200 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400" />
+          </div>
+          <div className="col-span-4">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Remarks</label>
+            <input value={notes} onChange={e => setNotes(e.target.value)} placeholder="Notes / remarks…"
+              className="w-full border border-gray-200 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400" />
+          </div>
         </div>
-        <div className="flex justify-end gap-3 px-6 py-4 border-t bg-gray-50 rounded-b-xl">
-          <button onClick={onClose} className="px-4 py-2 text-sm text-gray-600 hover:text-gray-800">Cancel</button>
-          <button onClick={() => mut.mutate()} disabled={mut.isPending || lines.length === 0 || !branchId}
-            className="px-6 py-2 text-sm bg-teal-600 text-white rounded-lg hover:bg-teal-700 disabled:opacity-50 font-medium">
-            {mut.isPending ? "Posting…" : "Post Invoice"}
-          </button>
+      </div>
+
+      {/* Lines */}
+      <div className="flex-1 px-6 py-4">
+        <div className="border border-gray-200 rounded overflow-hidden">
+          <table className="w-full text-sm">
+            <thead className="bg-gray-50 border-b border-gray-200">{AR_COLS}</thead>
+            <tbody>
+              {lines.length === 0
+                ? <tr><td colSpan={10} className="text-center py-10 text-gray-400 text-sm">Scan or search for an item to add it.</td></tr>
+                : lines.map((l, i) => (
+                  <ARLineRow key={l._key} lineNum={i + 1} line={l}
+                    onUpdate={updated => setLines(prev => prev.map(x => x._key === updated._key ? updated : x))}
+                    onRemove={() => setLines(prev => prev.filter(x => x._key !== l._key))} />
+                ))}
+            </tbody>
+          </table>
+          <AddItemRow onAdd={newLine => setLines(prev => [...prev, newLine])} colSpan={10} />
+        </div>
+
+        {/* Payments + Summary */}
+        <div className="mt-4 grid grid-cols-5 gap-6">
+          <div className="col-span-2">
+            <h4 className="text-xs font-semibold text-gray-500 uppercase mb-2">Payments</h4>
+            {payments.map((p, i) => (
+              <div key={i} className="flex gap-2 mb-2">
+                <select value={p.method} onChange={e => setPayments(prev => prev.map((pp, ii) => ii === i ? { ...pp, method: e.target.value } : pp))}
+                  className="border border-gray-200 rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400">
+                  {ALL_PAY_METHODS.map(m => <option key={m}>{m}</option>)}
+                </select>
+                <input type="number" min="0" step="0.01" placeholder="Amount" value={p.amount}
+                  onChange={e => setPayments(prev => prev.map((pp, ii) => ii === i ? { ...pp, amount: e.target.value } : pp))}
+                  className="flex-1 border border-gray-200 rounded px-2 py-1.5 text-sm text-right focus:outline-none focus:ring-1 focus:ring-teal-400" />
+                {payments.length > 1 && <button onClick={() => setPayments(prev => prev.filter((_, ii) => ii !== i))} className="text-gray-300 hover:text-red-500"><X size={14} /></button>}
+              </div>
+            ))}
+            <button onClick={() => setPayments(prev => [...prev, { method: "CASH", amount: "", ref: "" }])} className="text-xs text-teal-600 hover:text-teal-700">+ Add payment line</button>
+          </div>
+          <div className="col-span-3">
+            <DocSummaryBar lines={lines} error={mut.isError ? ((mut.error as any)?.response?.data?.error ?? "Error saving") : null}>
+              <div className="text-sm text-gray-600 space-y-1 mr-auto">
+                <div className="flex gap-8">
+                  <span>Total: <strong className="text-gray-900">{grandTotal.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</strong></span>
+                  <span>Paid: <strong className="text-green-700">{paidAmt.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</strong></span>
+                  <span>Balance: <strong className={balance > 0.01 ? "text-red-600" : "text-gray-400"}>{balance.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</strong></span>
+                </div>
+              </div>
+              <button onClick={onClose} className="px-5 py-2 border border-gray-200 rounded text-sm text-gray-600 hover:bg-gray-50">Cancel</button>
+              <button onClick={() => mut.mutate()} disabled={mut.isPending || !lineCount || !branchId}
+                className="px-5 py-2 bg-teal-600 text-white rounded hover:bg-teal-700 disabled:opacity-50 text-sm font-medium">
+                {mut.isPending ? "Posting…" : "Post invoice"}
+              </button>
+            </DocSummaryBar>
+          </div>
         </div>
       </div>
     </div>
@@ -633,7 +617,7 @@ export default function Invoices() {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [viewInv, setViewInv] = useState<Invoice | undefined>();
-  const [showNew, setShowNew] = useState(false);
+  const [showEditor, setShowEditor] = useState(false);
   const [autoOpened, setAutoOpened] = useState(false);
 
   useEffect(() => { const t = setTimeout(() => setDSearch(search), 300); return () => clearTimeout(t); }, [search]);
@@ -664,6 +648,10 @@ export default function Invoices() {
   const today = new Date();
   const isOverdue = (inv: Invoice) => inv.dueDate && inv.balance > 0 && new Date(inv.dueDate) < today;
 
+  if (showEditor) {
+    return <InvoiceEditor onClose={() => setShowEditor(false)} />;
+  }
+
   return (
     <div className="p-6">
       <div className="flex items-center justify-between mb-5">
@@ -671,7 +659,7 @@ export default function Invoices() {
           <h1 className="text-2xl font-bold text-gray-800">Sales Invoices</h1>
           <p className="text-gray-500 text-sm">{data?.total ?? 0} invoices</p>
         </div>
-        <button onClick={() => setShowNew(true)} className="flex items-center gap-2 px-4 py-2 bg-teal-600 text-white text-sm font-medium rounded-lg hover:bg-teal-700">
+        <button onClick={() => setShowEditor(true)} className="flex items-center gap-2 px-4 py-2 bg-teal-600 text-white text-sm font-medium rounded-lg hover:bg-teal-700">
           <Plus size={15} /> New Invoice
         </button>
       </div>
@@ -750,7 +738,6 @@ export default function Invoices() {
       </div>
 
       {viewInv && <InvoiceDetailDialog inv={viewInv} onClose={() => setViewInv(undefined)} onRefresh={() => { refetch(); qc.invalidateQueries({ queryKey: ["invoices"] }); }} />}
-      {showNew && <NewInvoiceForm onClose={() => setShowNew(false)} onSuccess={() => { refetch(); qc.invalidateQueries({ queryKey: ["invoices"] }); }} />}
     </div>
   );
 }

@@ -1,97 +1,65 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams, useNavigate } from "react-router-dom";
-import { Plus, Trash2, CheckCircle, Eye, FileText } from "lucide-react";
-import { Button, Input, Select, Field, Dialog, Table, TableHeader, TableBody, TableRow, TableHead, TableCell, Badge, EmptyState, Spinner, useToast } from "@/components/ui";
-import api from "@/lib/api";
-import type { BusinessPartner, Branch } from "@/lib/api";
-import { fmt, fmtDate } from "@/lib/utils";
+import { Plus, Eye, CheckCircle, FileText, ChevronLeft } from "lucide-react";
+import api from "../../lib/api";
+import { DocLine, APLineRow, AddItemRow, DocSummaryBar, computeTotals } from "../../components/DocLineRow";
 
-interface SearchItem {
-  id: string; code: string; name: string; uom: { name: string };
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+interface Supplier { id: string; code: string; name: string; }
+interface Branch { id: string; code: string; name: string; }
+
+interface SI {
+  id: string; invoiceNo: string; status: string; paymentStatus: string;
+  supplierId: string; supplier?: { name: string; code: string };
+  branchId: string; branch?: { name: string };
+  date: string; dueDate?: string; total: number; subTotal?: number; taxAmount?: number;
+  notes?: string; createdBy?: { name: string }; postedBy?: { name: string };
+  items?: Array<{ id: string; item?: { name: string; code: string }; quantity: number; unitCost: number; discount: number; taxRate: number; amount: number; batchNo?: string; expiryDate?: string; mfgDate?: string }>;
+  po?: { id: string; poNo: string };
+  baseSI?: { id: string; invoiceNo: string };
+  apCreditMemos?: Array<{ id: string; invoiceNo: string }>;
 }
 
-function ItemSearchInput({
-  value, onChange, onItemSelect,
-}: {
-  value: string; onChange: (v: string) => void; onItemSelect: (item: SearchItem) => void;
-}) {
-  const [q, setQ] = useState(value);
-  const [open, setOpen] = useState(false);
-
-  // Sync display text when parent sets it (e.g. loading lines from a PO)
-  useEffect(() => { setQ(value); }, [value]);
-  const ref = useRef<HTMLDivElement>(null);
-
-  const { data: results = [] } = useQuery<SearchItem[]>({
-    queryKey: ["item-search-si", q],
-    queryFn: () => api.get("/items/search", { params: { q, limit: 15, forPurchase: "1" } }).then(r => r.data),
-    enabled: q.length >= 2,
-  });
-
-  useEffect(() => {
-    const handler = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, []);
-
-  return (
-    <div ref={ref} className="relative">
-      <Input value={q} onChange={e => { setQ(e.target.value); onChange(e.target.value); setOpen(true); }}
-        onFocus={() => q.length >= 2 && setOpen(true)} placeholder="Search item..." />
-      {open && results.length > 0 && (
-        <div className="absolute z-50 top-full left-0 right-0 mt-1 bg-white border rounded-lg shadow-lg max-h-56 overflow-auto">
-          {results.map(item => (
-            <button key={item.id} type="button"
-              className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 border-b last:border-0"
-              onClick={() => { setQ(item.name); onItemSelect(item); setOpen(false); }}>
-              <span className="font-medium">{item.name}</span>
-              <span className="text-muted-foreground ml-2 text-xs">{item.code} · {item.uom?.name}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
+const STATUS_COLORS: Record<string, string> = {
+  DRAFT: "bg-gray-100 text-gray-700",
+  POSTED: "bg-green-100 text-green-700",
+  CANCELLED: "bg-red-100 text-red-700",
+};
+const PAY_COLORS: Record<string, string> = {
+  UNPAID: "bg-red-100 text-red-700",
+  PARTIAL: "bg-amber-100 text-amber-700",
+  PAID: "bg-green-100 text-green-700",
+};
+function StatusBadge({ status, colors }: { status: string; colors: Record<string, string> }) {
+  return <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${colors[status] ?? "bg-gray-100 text-gray-600"}`}>{status}</span>;
 }
+function fmt(n: number) { return n.toLocaleString("en-KE", { minimumFractionDigits: 2 }); }
+function fmtDate(d: string) { return new Date(d).toLocaleDateString("en-KE"); }
 
-interface SILine {
-  itemId: string; itemName: string; itemCode: string;
-  quantity: number; unitCost: number; discount: number; taxRate: number;
-  batchNo: string; expiryDate: string; mfgDate: string;
-}
+// ─── Supplier Invoice Editor (full-page) ──────────────────────────────────────
 
-function emptyLine(): SILine {
-  return { itemId: "", itemName: "", itemCode: "", quantity: 1, unitCost: 0, discount: 0, taxRate: 16, batchNo: "", expiryDate: "", mfgDate: "" };
-}
-
-function lineAmount(l: SILine) {
-  const base = l.quantity * l.unitCost * (1 - l.discount / 100);
-  return base + base * (l.taxRate / 100);
-}
-
-interface SIFormProps {
-  onClose: () => void;
-  onCreated?: (id: string) => void;
-  initialPoId?: string;
-}
-
-function SIForm({ onClose, onCreated, initialPoId }: SIFormProps) {
-  const { toast } = useToast();
+function SIEditor({ onClose, initialPoId }: { onClose: () => void; initialPoId?: string }) {
   const qc = useQueryClient();
+
+  const { data: suppliers } = useQuery<Supplier[]>({ queryKey: ["bp-suppliers"], queryFn: () => api.get("/business-partners?type=SUPPLIER&limit=500").then(r => r.data.data) });
+  const { data: branches } = useQuery<Branch[]>({ queryKey: ["branches"], queryFn: () => api.get("/branches").then(r => r.data) });
+  const { data: poList = [] } = useQuery<any[]>({ queryKey: ["purchase-orders-list"], queryFn: () => api.get("/purchase-orders").then(r => r.data?.data ?? []) });
+
   const [supplierId, setSupplierId] = useState("");
   const [branchId, setBranchId] = useState("");
   const [poId, setPoId] = useState(initialPoId ?? "");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [dueDate, setDueDate] = useState("");
   const [notes, setNotes] = useState("");
-  const [lines, setLines] = useState<SILine[]>([emptyLine()]);
+  const [supplierQ, setSupplierQ] = useState("");
+  const [showSupplierDrop, setShowSupplierDrop] = useState(false);
+  const [lines, setLines] = useState<DocLine[]>([]);
 
-  const { data: suppliers = [] } = useQuery<BusinessPartner[]>({ queryKey: ["suppliers"], queryFn: () => api.get("/business-partners", { params: { type: "SUPPLIER", limit: 500 } }).then(r => r.data.data) });
-  const { data: branches = [] } = useQuery<Branch[]>({ queryKey: ["branches"], queryFn: () => api.get("/branches").then(r => r.data) });
-  const { data: poList = [] } = useQuery({ queryKey: ["purchase-orders-list"], queryFn: () => api.get("/purchase-orders").then(r => r.data?.data ?? []) });
+  useEffect(() => { if (!branchId && branches?.[0]?.id) setBranchId(branches[0].id); }, [branches?.[0]?.id]);
 
-  // Load from PO when poId changes
+  // Load from PO
   const { data: poData } = useQuery({
     queryKey: ["po-for-si", poId],
     queryFn: () => api.get(`/supplier-invoices/from-po/${poId}`).then(r => r.data),
@@ -99,159 +67,180 @@ function SIForm({ onClose, onCreated, initialPoId }: SIFormProps) {
   });
   useEffect(() => {
     if (!poData) return;
-    setSupplierId((poData as any).supplierId ?? "");
-    setLines((poData as any).items?.map((it: any) => ({
-      itemId: it.itemId, itemName: it.item?.name ?? "", itemCode: it.item?.code ?? "",
-      quantity: it.quantity, unitCost: it.unitCost, discount: 0, taxRate: 16,
-      batchNo: "", expiryDate: "", mfgDate: "",
-    })) ?? [emptyLine()]);
+    const pd = poData as any;
+    if (pd.supplierId) { setSupplierId(pd.supplierId); const s = suppliers?.find((x: any) => x.id === pd.supplierId); if (s) setSupplierQ(s.name); }
+    setLines((pd.items ?? []).map((it: any) => ({
+      _key: `${it.itemId}-${Math.random()}`,
+      itemId: it.itemId, itemCode: it.item?.code ?? "", itemName: it.item?.name ?? "",
+      uomId: it.uomId ?? "", uomCode: it.item?.uom?.code ?? "PCS", uomOptions: [],
+      qty: it.quantity, price: it.unitCost, discount: 0, taxRate: 16,
+      available: 0, costPrice: 0, batchNo: "", expiryDate: "",
+    })));
   }, [poData]);
 
-  const mutation = useMutation({
-    mutationFn: (payload: object) => api.post("/supplier-invoices", payload),
-    onSuccess: (res) => { qc.invalidateQueries({ queryKey: ["supplier-invoices"] }); toast("Supplier invoice created", "success"); onClose(); onCreated?.(res.data.id); },
-    onError: (e: Error) => toast(e.message, "error"),
+  const selectedSupplier = suppliers?.find(s => s.id === supplierId);
+  const filteredSuppliers = (suppliers ?? []).filter(s =>
+    !supplierQ || s.name.toLowerCase().includes(supplierQ.toLowerCase()) || s.code.toLowerCase().includes(supplierQ.toLowerCase())
+  ).slice(0, 12);
+
+  const { lineCount } = computeTotals(lines);
+
+  const save = useMutation({
+    mutationFn: (body: any) => api.post("/supplier-invoices", body),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["supplier-invoices"] }); onClose(); },
   });
 
-  function updateLine(i: number, patch: Partial<SILine>) {
-    setLines(prev => prev.map((l, idx) => idx === i ? { ...l, ...patch } : l));
-  }
-
-  const subTotal = lines.reduce((s, l) => s + l.quantity * l.unitCost * (1 - l.discount / 100), 0);
-  const taxTotal = lines.reduce((s, l) => { const base = l.quantity * l.unitCost * (1 - l.discount / 100); return s + base * (l.taxRate / 100); }, 0);
-  const total = subTotal + taxTotal;
-
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!supplierId || !branchId) { toast("Select supplier and branch", "error"); return; }
-    if (lines.some(l => !l.itemId)) { toast("All lines need an item", "error"); return; }
-    mutation.mutate({
-      supplierId, branchId, poId: poId || undefined,
-      date: date || undefined, dueDate: dueDate || undefined, notes: notes || undefined,
-      items: lines.map(l => ({ itemId: l.itemId, quantity: l.quantity, unitCost: l.unitCost, discount: l.discount, taxRate: l.taxRate, batchNo: l.batchNo || undefined, expiryDate: l.expiryDate || undefined, mfgDate: l.mfgDate || undefined })),
+  function handleSave() {
+    const valid = lines.filter(l => l.itemId);
+    if (!valid.length || !supplierId || !branchId) return;
+    save.mutate({
+      supplierId, branchId,
+      poId: poId || undefined, date, dueDate: dueDate || undefined, notes: notes || undefined,
+      items: valid.map(l => ({
+        itemId: l.itemId, uomId: l.uomId || undefined, quantity: l.qty, unitCost: l.price,
+        discount: l.discount, taxRate: l.taxRate,
+        batchNo: l.batchNo || undefined, expiryDate: l.expiryDate || undefined,
+      })),
     });
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <div className="grid grid-cols-2 gap-4">
-        <Field label="Supplier" required>
-          <Select value={supplierId} onChange={e => setSupplierId(e.target.value)} required>
-            <option value="">Select supplier</option>
-            {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </Select>
-        </Field>
-        <Field label="Branch" required>
-          <Select value={branchId} onChange={e => setBranchId(e.target.value)} required>
-            <option value="">Select branch</option>
-            {(branches as Branch[]).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </Select>
-        </Field>
-      </div>
-      <div className="grid grid-cols-3 gap-4">
-        <Field label="From LPO (optional)">
-          <Select value={poId} onChange={e => setPoId(e.target.value)}>
-            <option value="">— None —</option>
-            {(poList as any[]).filter(p => ["DRAFT", "SUBMITTED", "RECEIVED", "PARTIAL"].includes(p.status)).map((p: any) => (
-              <option key={p.id} value={p.id}>{p.poNo} · {p.supplier?.name}</option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Invoice Date">
-          <Input type="date" value={date} onChange={e => setDate(e.target.value)} />
-        </Field>
-        <Field label="Due Date">
-          <Input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)} />
-        </Field>
+    <div className="min-h-full flex flex-col bg-white">
+      {/* Top bar */}
+      <div className="flex items-center justify-between px-6 py-3 border-b border-orange-200 bg-orange-50">
+        <div className="flex items-center gap-3">
+          <button onClick={onClose} className="flex items-center gap-1 text-sm text-gray-600 hover:text-orange-700 font-medium">
+            <ChevronLeft size={16} />
+            <span className="text-orange-700 underline-offset-2 hover:underline">Supplier Invoices</span>
+          </button>
+          <span className="text-gray-300">│</span>
+          <span className="text-sm font-semibold text-gray-700">New Supplier Invoice</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button onClick={onClose} className="px-4 py-1.5 text-sm border border-gray-200 bg-white rounded text-gray-600 hover:bg-gray-50">Clear</button>
+          <button onClick={handleSave} disabled={save.isPending || !lineCount || !supplierId}
+            className="px-5 py-1.5 text-sm bg-orange-600 text-white rounded hover:bg-orange-700 disabled:opacity-50 font-medium">
+            {save.isPending ? "Saving…" : "Save invoice"}
+          </button>
+        </div>
       </div>
 
-      {/* Lines */}
-      <div>
-        <div className="flex items-center justify-between mb-2">
-          <p className="text-sm font-medium">Invoice Items</p>
-          <Button size="sm" variant="outline" type="button" onClick={() => setLines(p => [...p, emptyLine()])}>
-            <Plus className="h-3.5 w-3.5" /> Add Line
-          </Button>
-        </div>
-        <div className="grid grid-cols-12 gap-2 px-2 mb-1">
-          <div className="col-span-4 text-xs font-medium text-muted-foreground">Item / Drug</div>
-          <div className="col-span-2 text-xs font-medium text-muted-foreground">Qty</div>
-          <div className="col-span-2 text-xs font-medium text-muted-foreground">Unit Cost</div>
-          <div className="col-span-1 text-xs font-medium text-muted-foreground">Disc %</div>
-          <div className="col-span-1 text-xs font-medium text-muted-foreground">VAT %</div>
-          <div className="col-span-1 text-xs font-medium text-muted-foreground text-right">Amount</div>
-        </div>
-        <div className="space-y-2">
-          {lines.map((line, i) => (
-            <div key={i} className="border rounded-lg p-2">
-              <div className="grid grid-cols-12 gap-2 items-center">
-                <div className="col-span-4">
-                  <ItemSearchInput
-                    value={line.itemName}
-                    onChange={v => updateLine(i, { itemName: v, itemId: v ? line.itemId : "", itemCode: v ? line.itemCode : "" })}
-                    onItemSelect={item => updateLine(i, { itemId: item.id, itemName: item.name, itemCode: item.code })}
-                  />
-                  {line.itemCode && <div className="text-xs font-mono text-muted-foreground mt-0.5 pl-1 leading-tight">{line.itemCode}</div>}
-                </div>
-                <div className="col-span-2">
-                  <Input type="number" min="0.01" step="0.01" placeholder="Qty"
-                    value={line.quantity} onChange={e => updateLine(i, { quantity: parseFloat(e.target.value) || 0 })} />
-                </div>
-                <div className="col-span-2">
-                  <Input type="number" min="0" step="0.01" placeholder="Cost"
-                    value={line.unitCost} onChange={e => updateLine(i, { unitCost: parseFloat(e.target.value) || 0 })} />
-                </div>
-                <div className="col-span-1">
-                  <Input type="number" min="0" max="100" placeholder="Disc%"
-                    value={line.discount} onChange={e => updateLine(i, { discount: parseFloat(e.target.value) || 0 })} />
-                </div>
-                <div className="col-span-1">
-                  <Input type="number" min="0" max="100" placeholder="VAT%"
-                    value={line.taxRate} onChange={e => updateLine(i, { taxRate: parseFloat(e.target.value) || 0 })} />
-                </div>
-                <div className="col-span-1 text-right text-sm font-medium text-muted-foreground">
-                  {fmt(lineAmount(line))}
-                </div>
-                <div className="col-span-1 flex justify-end">
-                  {lines.length > 1 && (
-                    <button type="button" onClick={() => setLines(p => p.filter((_, idx) => idx !== i))}
-                      className="text-destructive p-1"><Trash2 className="h-4 w-4" /></button>
-                  )}
-                </div>
-              </div>
-              {/* Batch details — shown when converting from an LPO */}
-              {!!poId && (
-                <div className="mt-1.5 pt-1.5 border-t border-dashed">
-                  <p className="text-xs font-medium text-muted-foreground mb-1">Batch Details</p>
-                  <div className="grid grid-cols-3 gap-2">
-                    <Input placeholder="Batch No. *" value={line.batchNo} onChange={e => updateLine(i, { batchNo: e.target.value })} />
-                    <Input type="date" title="Expiry Date" value={line.expiryDate} onChange={e => updateLine(i, { expiryDate: e.target.value })} />
-                    <Input type="date" title="Mfg. Date" value={line.mfgDate} onChange={e => updateLine(i, { mfgDate: e.target.value })} />
-                  </div>
+      {/* Partner Header */}
+      <div className="border-b border-gray-200 px-6 py-4 bg-white">
+        <div className="grid grid-cols-12 gap-x-4 gap-y-3">
+          <div className="col-span-5">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Supplier</label>
+            <div className="relative flex gap-2">
+              <input
+                className="flex-1 border border-gray-300 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-orange-400"
+                placeholder="Code or name"
+                value={supplierQ}
+                onChange={e => { setSupplierQ(e.target.value); setShowSupplierDrop(true); if (!e.target.value) setSupplierId(""); }}
+                onFocus={() => setShowSupplierDrop(true)}
+                onBlur={() => setTimeout(() => setShowSupplierDrop(false), 150)}
+              />
+              <button type="button" onClick={() => setShowSupplierDrop(v => !v)}
+                className="px-3 py-1.5 border border-gray-300 rounded text-sm text-gray-600 hover:bg-gray-50 bg-white">Search</button>
+              {showSupplierDrop && filteredSuppliers.length > 0 && (
+                <div className="absolute z-50 top-full left-0 mt-1 w-80 bg-white border border-gray-200 rounded shadow-lg max-h-56 overflow-y-auto">
+                  {filteredSuppliers.map((s) => (
+                    <div key={s.id} className="px-3 py-2 hover:bg-orange-50 cursor-pointer text-sm border-b border-gray-100 last:border-0"
+                      onMouseDown={() => { setSupplierId(s.id); setSupplierQ(s.name); setShowSupplierDrop(false); }}>
+                      <span className="font-mono text-xs text-gray-400 mr-2">{s.code}</span><span className="font-medium">{s.name}</span>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
-          ))}
+          </div>
+          <div className="col-span-4">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Supplier name</label>
+            <div className="border border-gray-200 rounded px-3 py-1.5 text-sm bg-gray-50 min-h-[34px] font-semibold text-gray-800">
+              {selectedSupplier?.name ?? <span className="text-gray-400 font-normal">No supplier selected</span>}
+            </div>
+          </div>
+          <div className="col-span-3">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Branch *</label>
+            <select value={branchId} onChange={e => setBranchId(e.target.value)}
+              className="w-full border border-gray-300 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-orange-400 bg-gray-50 font-semibold">
+              {(branches ?? []).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+          </div>
+          {/* Row 2 */}
+          <div className="col-span-3">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">From LPO (optional)</label>
+            <select value={poId} onChange={e => setPoId(e.target.value)}
+              className="w-full border border-gray-200 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-orange-400">
+              <option value="">— None —</option>
+              {(poList as any[]).filter(p => ["DRAFT", "SUBMITTED", "RECEIVED", "PARTIAL"].includes(p.status)).map((p: any) => (
+                <option key={p.id} value={p.id}>{p.poNo} · {p.supplier?.name}</option>
+              ))}
+            </select>
+          </div>
+          <div className="col-span-2">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Invoice Date</label>
+            <input type="date" value={date} onChange={e => setDate(e.target.value)}
+              className="w-full border border-gray-200 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-orange-400" />
+          </div>
+          <div className="col-span-2">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Due Date</label>
+            <input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)}
+              className="w-full border border-gray-200 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-orange-400" />
+          </div>
+          <div className="col-span-5">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Remarks</label>
+            <input value={notes} onChange={e => setNotes(e.target.value)} placeholder="Notes / remarks…"
+              className="w-full border border-gray-200 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-orange-400" />
+          </div>
         </div>
       </div>
 
-      {/* Totals */}
-      <div className="flex justify-end">
-        <div className="text-sm space-y-1 w-56">
-          <div className="flex justify-between"><span className="text-muted-foreground">Subtotal</span><span>{fmt(subTotal)}</span></div>
-          <div className="flex justify-between"><span className="text-muted-foreground">VAT</span><span>{fmt(taxTotal)}</span></div>
-          <div className="flex justify-between font-semibold border-t pt-1"><span>Total</span><span>{fmt(total)}</span></div>
+      {/* Lines */}
+      <div className="flex-1 px-6 py-4">
+        <div className="border border-gray-200 rounded overflow-hidden">
+          <table className="w-full text-sm">
+            <thead className="bg-gray-50 border-b border-gray-200">
+              <tr>
+                <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-center w-8">#</th>
+                <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-left">ITEM</th>
+                <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right">QUANTITY</th>
+                <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-left">UOM</th>
+                <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right">UNIT COST</th>
+                <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right">DISC. %</th>
+                <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right">TAX %</th>
+                <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-left">BATCH</th>
+                <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-left">EXPIRY</th>
+                <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-right">LINE TOTAL</th>
+                <th className="w-8"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {lines.length === 0
+                ? <tr><td colSpan={11} className="text-center py-10 text-gray-400 text-sm">Search for items to add to this invoice.</td></tr>
+                : lines.map((l, i) => (
+                  <APLineRow key={l._key} lineNum={i + 1} line={l}
+                    onUpdate={updated => setLines(prev => prev.map(x => x._key === updated._key ? updated : x))}
+                    onRemove={() => setLines(prev => prev.filter(x => x._key !== l._key))}
+                    showBatch={true} />
+                ))}
+            </tbody>
+          </table>
+          <AddItemRow onAdd={newLine => setLines(prev => [...prev, { ...newLine, taxRate: 16 }])} forPurchase colSpan={11} />
         </div>
-      </div>
 
-      <Field label="Notes"><Input value={notes} onChange={e => setNotes(e.target.value)} /></Field>
-      <div className="flex justify-end gap-2 pt-2">
-        <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-        <Button type="submit" loading={mutation.isPending}>Create Invoice</Button>
+        <DocSummaryBar lines={lines} error={save.isError ? ((save.error as any)?.response?.data?.error ?? "Error saving") : null}>
+          <button onClick={onClose} className="px-5 py-2 border border-gray-200 rounded text-sm text-gray-600 hover:bg-gray-50">Cancel</button>
+          <button onClick={handleSave} disabled={save.isPending || !lineCount || !supplierId}
+            className="px-5 py-2 bg-orange-600 text-white rounded hover:bg-orange-700 disabled:opacity-50 text-sm font-medium">
+            {save.isPending ? "Saving…" : "Save invoice"}
+          </button>
+        </DocSummaryBar>
       </div>
-    </form>
+    </div>
   );
 }
+
+// ─── SI Detail View ───────────────────────────────────────────────────────────
 
 function SIDetail({ siId, onClose }: { siId: string; onClose: () => void }) {
   const navigate = useNavigate();
@@ -259,99 +248,98 @@ function SIDetail({ siId, onClose }: { siId: string; onClose: () => void }) {
     queryKey: ["supplier-invoice", siId],
     queryFn: () => api.get(`/supplier-invoices/${siId}`).then(r => r.data),
   });
-  if (isLoading) return <div className="flex justify-center py-8"><Spinner className="h-6 w-6" /></div>;
+  if (isLoading) return <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center"><div className="bg-white p-8 rounded-xl text-sm text-gray-500">Loading…</div></div>;
   if (!si) return null;
   const hasChain = si.po || si.baseSI || (si.apCreditMemos?.length > 0);
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-3 gap-4 text-sm">
-        <div><span className="text-muted-foreground">Supplier:</span> <span className="font-medium">{si.supplier?.name}</span></div>
-        <div><span className="text-muted-foreground">Branch:</span> <span className="font-medium">{si.branch?.name}</span></div>
-        <div><span className="text-muted-foreground">LPO Ref:</span> <span className="font-medium">{si.po?.poNo ?? "—"}</span></div>
-        <div><span className="text-muted-foreground">Date:</span> <span className="font-medium">{fmtDate(si.date)}</span></div>
-        <div><span className="text-muted-foreground">Due:</span> <span className="font-medium">{si.dueDate ? fmtDate(si.dueDate) : "—"}</span></div>
-        <div><span className="text-muted-foreground">Entered by:</span> <span className="font-medium">{si.createdBy?.name ?? "—"}</span></div>
-        <div><span className="text-muted-foreground">Posted by:</span> <span className="font-medium">{si.postedBy?.name ?? "—"}</span></div>
-      </div>
-      <div className="rounded-lg border overflow-hidden">
-        <Table>
-          <TableHeader><TableRow>
-            <TableHead>Item</TableHead><TableHead>Qty</TableHead><TableHead>Cost</TableHead>
-            <TableHead>Disc%</TableHead><TableHead>VAT%</TableHead><TableHead>Amount</TableHead>
-          </TableRow></TableHeader>
-          <TableBody>
-            {si.items?.map((it: any) => (
-              <TableRow key={it.id}>
-                <TableCell className="font-medium">{it.item?.name}</TableCell>
-                <TableCell>{it.quantity}</TableCell>
-                <TableCell>{fmt(it.unitCost)}</TableCell>
-                <TableCell>{it.discount}%</TableCell>
-                <TableCell>{it.taxRate}%</TableCell>
-                <TableCell>{fmt(it.amount)}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-      <div className="flex justify-end gap-6 text-sm border-t pt-3">
-        <div><span className="text-muted-foreground">Subtotal: </span><span>{fmt(si.subTotal)}</span></div>
-        <div><span className="text-muted-foreground">VAT: </span><span>{fmt(si.taxAmount)}</span></div>
-        <div className="font-semibold"><span>Total: </span><span>{fmt(si.total)}</span></div>
-      </div>
-      {si.notes && <p className="text-sm text-muted-foreground">Notes: {si.notes}</p>}
-      {hasChain && (
-        <div>
-          <h3 className="text-xs font-semibold text-gray-500 uppercase mb-2">Document Chain</h3>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            {si.po && (
-              <span className="bg-purple-50 border border-purple-200 text-purple-700 rounded-lg px-3 py-2 font-mono">
-                📋 LPO: {si.po.poNo}
-              </span>
-            )}
-            {si.po && <span className="text-gray-300 font-bold">→</span>}
-            {si.baseSI ? (
-              <>
-                <button onClick={() => { onClose(); navigate(`/purchasing/supplier-invoices?open=${si.baseSI.invoiceNo}`); }}
-                  className="bg-blue-50 border border-blue-200 text-blue-700 rounded-lg px-3 py-2 font-mono hover:bg-blue-100 transition">
-                  🧾 Base: {si.baseSI.invoiceNo}
-                </button>
-                <span className="text-gray-300 font-bold">→</span>
-                <span className="bg-orange-50 border border-orange-200 text-orange-700 rounded-lg px-3 py-2 font-mono font-semibold">
-                  📝 This Memo: {si.invoiceNo}
-                </span>
-              </>
-            ) : (
-              <span className="bg-orange-50 border border-orange-200 text-orange-700 rounded-lg px-3 py-2 font-mono font-semibold">
-                🧾 This Invoice: {si.invoiceNo}
-              </span>
-            )}
-            {(si.apCreditMemos ?? []).map((cm: any) => (
-              <span key={cm.id} className="flex items-center gap-2">
-                <span className="text-gray-300 font-bold">→</span>
-                <button onClick={() => { onClose(); navigate(`/purchasing/ap-credit-memos?open=${cm.invoiceNo}`); }}
-                  className="bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 font-mono hover:bg-red-100 transition">
-                  📋 Memo: {cm.invoiceNo}
-                </button>
-              </span>
-            ))}
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 overflow-y-auto py-6">
+      <div className="bg-white rounded-xl shadow-2xl w-full max-w-3xl mx-4">
+        <div className="flex items-center justify-between px-6 py-4 border-b">
+          <div className="flex items-center gap-3">
+            <h2 className="text-lg font-semibold text-gray-800">{si.invoiceNo}</h2>
+            <StatusBadge status={si.status} colors={STATUS_COLORS} />
+            <StatusBadge status={si.paymentStatus} colors={PAY_COLORS} />
           </div>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600">✕</button>
         </div>
-      )}
-      <div className="flex justify-end"><Button variant="outline" onClick={onClose}>Close</Button></div>
+        <div className="p-6">
+          <div className="grid grid-cols-3 gap-4 text-sm mb-5">
+            <div><span className="text-gray-500">Supplier: </span><span className="font-medium">{si.supplier?.name}</span></div>
+            <div><span className="text-gray-500">Branch: </span><span className="font-medium">{si.branch?.name}</span></div>
+            <div><span className="text-gray-500">LPO Ref: </span><span className="font-medium">{si.po?.poNo ?? "—"}</span></div>
+            <div><span className="text-gray-500">Date: </span><span className="font-medium">{fmtDate(si.date)}</span></div>
+            <div><span className="text-gray-500">Due: </span><span className="font-medium">{si.dueDate ? fmtDate(si.dueDate) : "—"}</span></div>
+            <div><span className="text-gray-500">Entered by: </span><span className="font-medium">{si.createdBy?.name ?? "—"}</span></div>
+            {si.notes && <div className="col-span-3"><span className="text-gray-500">Notes: </span><span>{si.notes}</span></div>}
+          </div>
+          <table className="w-full text-sm border-collapse">
+            <thead className="bg-gray-50">
+              <tr>
+                <th className="text-left px-3 py-2 text-xs text-gray-500 border-b">Item</th>
+                <th className="text-right px-3 py-2 text-xs text-gray-500 border-b">Qty</th>
+                <th className="text-right px-3 py-2 text-xs text-gray-500 border-b">Cost</th>
+                <th className="text-right px-3 py-2 text-xs text-gray-500 border-b">Disc%</th>
+                <th className="text-right px-3 py-2 text-xs text-gray-500 border-b">VAT%</th>
+                <th className="text-left px-3 py-2 text-xs text-gray-500 border-b">Batch</th>
+                <th className="text-right px-3 py-2 text-xs text-gray-500 border-b">Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(si.items ?? []).map((it: any) => (
+                <tr key={it.id} className="border-b border-gray-100">
+                  <td className="px-3 py-2">
+                    <div className="font-mono text-xs text-teal-700">{it.item?.code}</div>
+                    <div className="text-sm font-medium">{it.item?.name}</div>
+                  </td>
+                  <td className="px-3 py-2 text-right">{it.quantity}</td>
+                  <td className="px-3 py-2 text-right">{fmt(it.unitCost)}</td>
+                  <td className="px-3 py-2 text-right">{it.discount}%</td>
+                  <td className="px-3 py-2 text-right">{it.taxRate}%</td>
+                  <td className="px-3 py-2 text-xs text-gray-500">{it.batchNo ?? "—"}</td>
+                  <td className="px-3 py-2 text-right font-medium">{fmt(it.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="flex justify-end gap-6 text-sm border-t mt-3 pt-3">
+            <span className="text-gray-500">Subtotal: <strong>{fmt(si.subTotal ?? 0)}</strong></span>
+            <span className="text-gray-500">VAT: <strong>{fmt(si.taxAmount ?? 0)}</strong></span>
+            <span className="font-semibold">Total: KSh {fmt(si.total)}</span>
+          </div>
+          {hasChain && (
+            <div className="mt-4 pt-4 border-t">
+              <h3 className="text-xs font-semibold text-gray-500 uppercase mb-2">Document Chain</h3>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {si.po && <span className="bg-purple-50 border border-purple-200 text-purple-700 rounded-lg px-3 py-2 font-mono">📋 LPO: {si.po.poNo}</span>}
+                {si.po && <span className="text-gray-300 font-bold">→</span>}
+                {si.baseSI ? (
+                  <><button onClick={() => { onClose(); navigate(`/purchasing/supplier-invoices?open=${si.baseSI.invoiceNo}`); }}
+                    className="bg-blue-50 border border-blue-200 text-blue-700 rounded-lg px-3 py-2 font-mono hover:bg-blue-100">🧾 {si.baseSI.invoiceNo}</button>
+                  <span className="text-gray-300 font-bold">→</span>
+                  <span className="bg-orange-50 border border-orange-200 text-orange-700 rounded-lg px-3 py-2 font-mono font-semibold">📝 {si.invoiceNo}</span></>
+                ) : <span className="bg-orange-50 border border-orange-200 text-orange-700 rounded-lg px-3 py-2 font-mono font-semibold">🧾 {si.invoiceNo}</span>}
+                {(si.apCreditMemos ?? []).map((cm: any) => (
+                  <span key={cm.id} className="flex items-center gap-2">
+                    <span className="text-gray-300 font-bold">→</span>
+                    <button onClick={() => { onClose(); navigate(`/purchasing/ap-credit-memos?open=${cm.invoiceNo}`); }}
+                      className="bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 font-mono hover:bg-red-100">📋 {cm.invoiceNo}</button>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
 
-const statusColors: Record<string, any> = { DRAFT: "secondary", POSTED: "success", CANCELLED: "destructive" };
-const payColors: Record<string, any> = { UNPAID: "secondary", PARTIAL: "warning", PAID: "success" };
+// ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function SupplierInvoices() {
   const [searchParams] = useSearchParams();
   const initialPoId = searchParams.get("poId") ?? undefined;
   const openParam = searchParams.get("open") ?? "";
-  const [openForm, setOpenForm] = useState(!!initialPoId);
-  const [viewId, setViewId] = useState<string | null>(null);
-  const { toast } = useToast();
   const qc = useQueryClient();
 
   const [status, setStatus] = useState("ALL");
@@ -360,6 +348,8 @@ export default function SupplierInvoices() {
   const [dSearch, setDSearch] = useState(() => openParam || "");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  const [showEditor, setShowEditor] = useState(!!initialPoId);
+  const [viewId, setViewId] = useState<string | null>(null);
   const [autoOpened, setAutoOpened] = useState(false);
 
   useEffect(() => { const t = setTimeout(() => setDSearch(search), 300); return () => clearTimeout(t); }, [search]);
@@ -378,35 +368,37 @@ export default function SupplierInvoices() {
 
   const filtered = payStatus !== "ALL" ? invoices.filter((si: any) => si.paymentStatus === payStatus) : invoices;
 
-  // Auto-open from URL ?open= param
   useEffect(() => {
-    if (openParam && !autoOpened && filtered.length === 1) {
-      setViewId(filtered[0].id);
-      setAutoOpened(true);
-    }
+    if (openParam && !autoOpened && filtered.length === 1) { setViewId(filtered[0].id); setAutoOpened(true); }
   }, [openParam, filtered, autoOpened]);
 
   const postMut = useMutation({
     mutationFn: (id: string) => api.post(`/supplier-invoices/${id}/post`),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["supplier-invoices"] }); toast("Invoice posted", "success"); },
-    onError: (e: Error) => toast(e.message, "error"),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["supplier-invoices"] }),
   });
 
   const STATUS_OPTS = ["ALL", "POSTED", "DRAFT", "CANCELLED"];
   const PAY_OPTS = ["ALL", "UNPAID", "PARTIAL", "PAID"];
 
+  if (showEditor) {
+    return <SIEditor onClose={() => setShowEditor(false)} initialPoId={initialPoId} />;
+  }
+
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
+    <div className="p-6">
+      <div className="flex items-center justify-between mb-5">
         <div>
-          <h1 className="text-xl font-semibold">Supplier Invoices</h1>
-          <p className="text-sm text-muted-foreground">{filtered.length} invoices</p>
+          <h1 className="text-2xl font-bold text-gray-800">Supplier Invoices</h1>
+          <p className="text-gray-500 text-sm">{filtered.length} invoices</p>
         </div>
-        <Button size="sm" onClick={() => setOpenForm(true)}><Plus className="h-4 w-4" />New Invoice</Button>
+        <button onClick={() => setShowEditor(true)}
+          className="flex items-center gap-2 bg-orange-600 hover:bg-orange-700 text-white px-4 py-2 rounded-lg text-sm font-medium">
+          <Plus size={16} /> New Supplier Invoice
+        </button>
       </div>
 
-      {/* Filter bar */}
-      <div className="flex flex-wrap items-center gap-3">
+      {/* Filters */}
+      <div className="flex flex-wrap items-center gap-3 mb-4">
         <div className="flex gap-1 bg-gray-100 rounded-lg p-1">
           {STATUS_OPTS.map(s => (
             <button key={s} onClick={() => setStatus(s)} className={`px-3 py-1 rounded-md text-xs font-medium transition ${status === s ? "bg-white shadow text-orange-700" : "text-gray-500 hover:text-gray-700"}`}>{s}</button>
@@ -418,7 +410,7 @@ export default function SupplierInvoices() {
           ))}
         </div>
         <div className="relative">
-          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-xs">🔍</span>
+          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-sm">🔍</span>
           <input className="pl-7 pr-3 py-1.5 border border-gray-200 rounded-lg text-sm w-48 focus:outline-none focus:ring-2 focus:ring-orange-400" placeholder="Search…" value={search} onChange={e => setSearch(e.target.value)} />
         </div>
         <input type="date" className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
@@ -427,60 +419,56 @@ export default function SupplierInvoices() {
         {(dateFrom || dateTo) && <button onClick={() => { setDateFrom(""); setDateTo(""); }} className="text-xs text-gray-400 hover:text-red-500">Clear</button>}
       </div>
 
-      {isLoading ? (
-        <div className="flex justify-center py-16"><Spinner className="h-8 w-8" /></div>
-      ) : (
-        <div className="rounded-xl border bg-white overflow-hidden">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Invoice No.</TableHead><TableHead>Supplier</TableHead>
-                <TableHead>Date</TableHead><TableHead>Due</TableHead>
-                <TableHead>Total</TableHead><TableHead>Status</TableHead>
-                <TableHead>Payment</TableHead><TableHead>Entered By</TableHead>
-                <TableHead className="w-28" />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {!filtered.length && (
-                <TableRow><TableCell colSpan={9}><EmptyState title="No supplier invoices" icon={FileText} description="Create a supplier invoice from a purchase order or directly" /></TableCell></TableRow>
-              )}
-              {filtered.map((si: any) => (
-                <TableRow key={si.id}>
-                  <TableCell className="font-mono text-sm">{si.invoiceNo}</TableCell>
-                  <TableCell className="font-medium">{si.supplier?.name}</TableCell>
-                  <TableCell>{fmtDate(si.date)}</TableCell>
-                  <TableCell className={si.dueDate && new Date(si.dueDate) < new Date() && si.paymentStatus !== "PAID" ? "text-destructive font-medium" : ""}>{si.dueDate ? fmtDate(si.dueDate) : "—"}</TableCell>
-                  <TableCell>{fmt(si.total)}</TableCell>
-                  <TableCell><Badge variant={statusColors[si.status]}>{si.status}</Badge></TableCell>
-                  <TableCell><Badge variant={payColors[si.paymentStatus]}>{si.paymentStatus}</Badge></TableCell>
-                  <TableCell className="text-sm">{si.createdBy?.name ?? "—"}</TableCell>
-                  <TableCell>
-                    <div className="flex gap-1">
-                      <Button size="sm" variant="ghost" title="View" onClick={() => setViewId(si.id)}>
-                        <Eye className="h-3.5 w-3.5" />
-                      </Button>
-                      {si.status === "DRAFT" && (
-                        <Button size="sm" variant="outline" onClick={() => { if (confirm("Post this supplier invoice?")) postMut.mutate(si.id); }}>
-                          <CheckCircle className="h-3.5 w-3.5" />Post
-                        </Button>
-                      )}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      )}
+      <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+        <table className="w-full text-sm">
+          <thead className="bg-gray-50 border-b border-gray-100">
+            <tr>
+              <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Invoice No.</th>
+              <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Supplier</th>
+              <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Date</th>
+              <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Due</th>
+              <th className="text-right px-4 py-3 text-xs text-gray-500 font-medium">Total</th>
+              <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Status</th>
+              <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Payment</th>
+              <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Entered By</th>
+              <th className="px-4 py-3"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {isLoading ? (
+              <tr><td colSpan={9} className="text-center py-12 text-gray-400">Loading…</td></tr>
+            ) : !filtered.length ? (
+              <tr><td colSpan={9} className="text-center py-12 text-gray-400">No supplier invoices found</td></tr>
+            ) : filtered.map((si: any) => (
+              <tr key={si.id} className="border-b border-gray-50 hover:bg-gray-50">
+                <td className="px-4 py-3 font-mono text-xs text-orange-700 font-medium">{si.invoiceNo}</td>
+                <td className="px-4 py-3 font-medium text-gray-800">{si.supplier?.name}</td>
+                <td className="px-4 py-3 text-gray-500">{fmtDate(si.date)}</td>
+                <td className={`px-4 py-3 ${si.dueDate && new Date(si.dueDate) < new Date() && si.paymentStatus !== "PAID" ? "text-red-600 font-medium" : "text-gray-500"}`}>
+                  {si.dueDate ? fmtDate(si.dueDate) : "—"}
+                </td>
+                <td className="px-4 py-3 text-right font-medium text-gray-800">KSh {fmt(si.total)}</td>
+                <td className="px-4 py-3"><StatusBadge status={si.status} colors={STATUS_COLORS} /></td>
+                <td className="px-4 py-3"><StatusBadge status={si.paymentStatus} colors={PAY_COLORS} /></td>
+                <td className="px-4 py-3 text-gray-500 text-sm">{si.createdBy?.name ?? "—"}</td>
+                <td className="px-4 py-3">
+                  <div className="flex items-center gap-2 justify-end">
+                    <button title="View" onClick={() => setViewId(si.id)} className="text-gray-400 hover:text-orange-600"><Eye size={15} /></button>
+                    {si.status === "DRAFT" && (
+                      <button title="Post" onClick={() => { if (confirm("Post this supplier invoice?")) postMut.mutate(si.id); }}
+                        className="text-gray-400 hover:text-green-600 flex items-center gap-1 text-xs border border-gray-200 rounded px-2 py-0.5">
+                        <CheckCircle size={12} /> Post
+                      </button>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
 
-      <Dialog open={openForm} onClose={() => setOpenForm(false)} title="New Supplier Invoice" className="w-full max-w-4xl">
-        <SIForm onClose={() => setOpenForm(false)} onCreated={(id) => { setOpenForm(false); setViewId(id); }} initialPoId={initialPoId} />
-      </Dialog>
-
-      <Dialog open={!!viewId} onClose={() => setViewId(null)} title="Supplier Invoice Detail" className="w-full max-w-3xl">
-        {viewId && <SIDetail siId={viewId} onClose={() => setViewId(null)} />}
-      </Dialog>
+      {viewId && <SIDetail siId={viewId} onClose={() => setViewId(null)} />}
     </div>
   );
 }

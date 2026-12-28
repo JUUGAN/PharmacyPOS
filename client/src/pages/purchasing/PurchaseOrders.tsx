@@ -1,335 +1,356 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Eye, Send, XCircle, FileText, Trash2 } from "lucide-react";
+import { Plus, Eye, Send, XCircle, FileText, ChevronLeft } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { format } from "date-fns";
-import api, { PurchaseOrder, BusinessPartner } from "@/lib/api";
-import { Button, Badge, Card, CardContent, Dialog, Input, Select, Field, Table, TableHeader, TableBody, TableRow, TableHead, TableCell, EmptyState, useToast } from "@/components/ui";
-import { fmt } from "@/lib/utils";
+import api from "../../lib/api";
+import { DocLine, APLineRow, AddItemRow, DocSummaryBar, computeTotals } from "../../components/DocLineRow";
 
-const statusColors: Record<string, "success" | "warning" | "destructive" | "default"> = {
-  DRAFT: "default", SUBMITTED: "warning", PARTIAL: "warning", RECEIVED: "success", CANCELLED: "destructive",
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+interface Supplier { id: string; code: string; name: string; phone?: string; }
+interface Branch { id: string; code: string; name: string; }
+
+interface PurchaseOrder {
+  id: string; poNo: string; status: string;
+  supplierId: string; supplier?: { name: string; code: string };
+  branchId: string; branch?: { name: string };
+  date: string; expectedDate?: string; notes?: string;
+  _count?: { items: number };
+  items?: Array<{ id: string; item?: { name: string; code: string; uom?: { code: string } }; quantity: number; unitCost: number; received: number }>;
+}
+
+const STATUS_COLORS: Record<string, string> = {
+  DRAFT: "bg-gray-100 text-gray-700",
+  SUBMITTED: "bg-blue-100 text-blue-700",
+  PARTIAL: "bg-amber-100 text-amber-700",
+  RECEIVED: "bg-green-100 text-green-700",
+  CANCELLED: "bg-red-100 text-red-700",
 };
-
-interface SearchItem {
-  id: string; code: string; name: string; uom: { id: string; name: string };
-  purchaseUomId?: string; purchaseUom?: { id: string; name: string }; purchaseUomQty?: number;
-  uomGroup?: { lines: { uomId: string; uom: { id: string; name: string; code: string }; factor: number }[] };
+function StatusBadge({ status }: { status: string }) {
+  return <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${STATUS_COLORS[status] ?? "bg-gray-100 text-gray-600"}`}>{status}</span>;
 }
+function fmt(n: number) { return n.toLocaleString("en-KE", { minimumFractionDigits: 2 }); }
 
-interface POLine {
-  itemId: string; itemName: string; itemCode: string;
-  uomFactor: number; uomLabel: string; uomOptions: { factor: number; label: string }[];
-  quantity: number; unitCost: number;
-}
+// ─── AP Columns (no Available, no Margin) ─────────────────────────────────────
 
-const DEFAULT_UOMS = [
-  { factor: 1, label: "Pcs" },
-  { factor: 12, label: "Box" },
-  { factor: 24, label: "Carton" },
-];
+const AP_LINE_COLS = (
+  <tr>
+    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-center w-8">#</th>
+    <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-left">ITEM</th>
+    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right">QUANTITY</th>
+    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-left">UOM</th>
+    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right">UNIT COST</th>
+    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right">DISC. %</th>
+    <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-right">LINE TOTAL</th>
+    <th className="w-8"></th>
+  </tr>
+);
 
-function emptyLine(): POLine {
-  return { itemId: "", itemName: "", itemCode: "", uomFactor: 1, uomLabel: "Pcs", uomOptions: [], quantity: 1, unitCost: 0 };
-}
+// ─── LPO Editor (full-page) ───────────────────────────────────────────────────
 
-function ItemSearchInput({ value, onChange, onItemSelect }: {
-  value: string; onChange: (v: string) => void; onItemSelect: (item: SearchItem) => void;
-}) {
-  const [q, setQ] = useState(value);
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const { data: results = [] } = useQuery<SearchItem[]>({
-    queryKey: ["item-search-po", q],
-    queryFn: () => api.get("/items/search", { params: { q, limit: 15, forPurchase: "1" } }).then(r => r.data),
-    enabled: q.length >= 2,
-  });
-  useEffect(() => {
-    const h = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener("mousedown", h);
-    return () => document.removeEventListener("mousedown", h);
-  }, []);
-  return (
-    <div ref={ref} className="relative">
-      <Input value={q} onChange={e => { setQ(e.target.value); onChange(e.target.value); setOpen(true); }}
-        onFocus={() => q.length >= 2 && setOpen(true)} placeholder="Search item..." />
-      {open && results.length > 0 && (
-        <div className="absolute z-50 top-full left-0 right-0 mt-1 bg-white border rounded-lg shadow-lg max-h-56 overflow-auto">
-          {results.map(it => (
-            <button key={it.id} type="button"
-              className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 border-b last:border-0"
-              onClick={() => { setQ(it.name); onItemSelect(it); setOpen(false); }}>
-              <span className="font-medium">{it.name}</span>
-              <span className="text-muted-foreground ml-2 text-xs">{it.code} · {it.uom?.name}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-export default function PurchaseOrders() {
+function POEditor({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
-  const { toast } = useToast();
   const navigate = useNavigate();
-  const [showForm, setShowForm] = useState(false);
-  const [viewPO, setViewPO] = useState<PurchaseOrder | null>(null);
+  const { data: suppliers } = useQuery<Supplier[]>({ queryKey: ["bp-suppliers"], queryFn: () => api.get("/business-partners?type=SUPPLIER&limit=500").then(r => r.data.data) });
+  const { data: branches } = useQuery<Branch[]>({ queryKey: ["branches"], queryFn: () => api.get("/branches").then(r => r.data) });
 
-  const { data: posData } = useQuery({ queryKey: ["purchase-orders"], queryFn: () => api.get("/purchase-orders").then(r => r.data) });
-  const { data: suppliers = [] } = useQuery<BusinessPartner[]>({ queryKey: ["suppliers"], queryFn: () => api.get("/business-partners", { params: { type: "SUPPLIER", limit: 200 } }).then(r => r.data.data) });
-  const { data: branches = [] } = useQuery<any[]>({ queryKey: ["branches"], queryFn: () => api.get("/branches").then(r => r.data) });
-
-  const submitPO = useMutation({
-    mutationFn: (id: string) => api.post(`/purchase-orders/${id}/submit`),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["purchase-orders"] }); toast("PO submitted", "success"); },
-    onError: (e: Error) => toast(e.message, "error"),
-  });
-
-  const cancelPO = useMutation({
-    mutationFn: (id: string) => api.post(`/purchase-orders/${id}/cancel`),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["purchase-orders"] }); toast("PO cancelled"); },
-    onError: (e: Error) => toast(e.message, "error"),
-  });
-
-  const pos: PurchaseOrder[] = posData?.data ?? [];
-
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-gray-900">Purchase Orders (LPO)</h1>
-          <p className="text-sm text-gray-500">{posData?.total ?? 0} orders total</p>
-        </div>
-        <Button onClick={() => setShowForm(true)}>
-          <Plus className="h-4 w-4 mr-2" /> New LPO
-        </Button>
-      </div>
-
-      <Card>
-        <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>PO No.</TableHead>
-                <TableHead>Supplier</TableHead>
-                <TableHead>Date</TableHead>
-                <TableHead>Expected</TableHead>
-                <TableHead>Items</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {pos.length === 0 ? (
-                <TableRow><TableCell colSpan={7}><EmptyState title="No purchase orders" /></TableCell></TableRow>
-              ) : pos.map(po => (
-                <TableRow key={po.id}>
-                  <TableCell className="font-mono font-medium text-primary">{po.poNo}</TableCell>
-                  <TableCell>{po.supplier?.name}</TableCell>
-                  <TableCell>{format(new Date(po.date), "dd/MM/yyyy")}</TableCell>
-                  <TableCell>{po.expectedDate ? format(new Date(po.expectedDate), "dd/MM/yyyy") : "—"}</TableCell>
-                  <TableCell>{po._count?.items ?? 0}</TableCell>
-                  <TableCell><Badge variant={statusColors[po.status] ?? "default"}>{po.status}</Badge></TableCell>
-                  <TableCell>
-                    <div className="flex gap-1">
-                      <Button size="sm" variant="ghost" title="View" onClick={() => api.get(`/purchase-orders/${po.id}`).then(r => setViewPO(r.data))}>
-                        <Eye className="h-3.5 w-3.5" />
-                      </Button>
-                      {po.status === "DRAFT" && (
-                        <Button size="sm" variant="ghost" title="Submit PO" onClick={() => submitPO.mutate(po.id)}>
-                          <Send className="h-3.5 w-3.5" />
-                        </Button>
-                      )}
-                      {["SUBMITTED", "RECEIVED", "PARTIAL"].includes(po.status) && (
-                        <Button size="sm" variant="ghost" title="Create Supplier Invoice"
-                          onClick={() => navigate(`/purchasing/supplier-invoices?poId=${po.id}`)}>
-                          <FileText className="h-3.5 w-3.5 text-primary" />
-                        </Button>
-                      )}
-                      {["DRAFT", "SUBMITTED"].includes(po.status) && (
-                        <Button size="sm" variant="ghost" title="Cancel PO" onClick={() => { if (confirm("Cancel this PO?")) cancelPO.mutate(po.id); }}>
-                          <XCircle className="h-3.5 w-3.5 text-red-500" />
-                        </Button>
-                      )}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
-
-      {showForm && (
-        <POForm
-          suppliers={suppliers}
-          branches={branches}
-          onClose={() => setShowForm(false)}
-          onSaved={(id) => {
-            setShowForm(false);
-            qc.invalidateQueries({ queryKey: ["purchase-orders"] });
-            api.get(`/purchase-orders/${id}`).then(r => setViewPO(r.data));
-          }}
-        />
-      )}
-
-      {viewPO && <PODetail po={viewPO} onClose={() => setViewPO(null)} />}
-    </div>
-  );
-}
-
-function POForm({ suppliers, branches, onClose, onSaved }: {
-  suppliers: BusinessPartner[]; branches: any[];
-  onClose: () => void; onSaved: (id: string) => void;
-}) {
-  const { toast } = useToast();
   const [supplierId, setSupplierId] = useState("");
   const [branchId, setBranchId] = useState("");
   const [expectedDate, setExpectedDate] = useState("");
   const [notes, setNotes] = useState("");
-  const [lines, setLines] = useState<POLine[]>([emptyLine()]);
-  const [submitting, setSubmitting] = useState(false);
+  const [supplierQ, setSupplierQ] = useState("");
+  const [showSupplierDrop, setShowSupplierDrop] = useState(false);
+  const [lines, setLines] = useState<DocLine[]>([]);
 
-  function updateLine(i: number, patch: Partial<POLine>) {
-    setLines(prev => prev.map((l, idx) => idx === i ? { ...l, ...patch } : l));
+  useEffect(() => { if (!branchId && branches?.[0]?.id) setBranchId(branches[0].id); }, [branches?.[0]?.id]);
+
+  const selectedSupplier = suppliers?.find(s => s.id === supplierId);
+  const filteredSuppliers = (suppliers ?? []).filter(s =>
+    !supplierQ || s.name.toLowerCase().includes(supplierQ.toLowerCase()) || s.code.toLowerCase().includes(supplierQ.toLowerCase())
+  ).slice(0, 12);
+
+  const { lineCount } = computeTotals(lines);
+
+  const save = useMutation({
+    mutationFn: (body: any) => api.post("/purchase-orders", body),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ["purchase-orders"] });
+      onClose();
+    },
+  });
+
+  function handleSave() {
+    const valid = lines.filter(l => l.itemId);
+    if (!valid.length || !supplierId || !branchId) return;
+    save.mutate({
+      supplierId, branchId,
+      expectedDate: expectedDate || undefined,
+      notes: notes || undefined,
+      items: valid.map(l => ({ itemId: l.itemId, uomId: l.uomId, quantity: l.qty, unitCost: l.price, discount: l.discount })),
+    });
   }
-
-  function handleItemSelect(i: number, item: SearchItem) {
-    const opts: { factor: number; label: string }[] = [{ factor: 1, label: item.uom?.name ?? "Pcs" }];
-    if (item.uomGroup?.lines?.length) {
-      item.uomGroup.lines.filter(l => l.uomId !== item.uom?.id)
-        .forEach(l => opts.push({ factor: l.factor, label: l.uom.name }));
-    } else if (item.purchaseUom && item.purchaseUomQty && item.purchaseUomQty > 1) {
-      opts.push({ factor: item.purchaseUomQty, label: item.purchaseUom.name });
-    }
-    updateLine(i, { itemId: item.id, itemName: item.name, itemCode: item.code, uomOptions: opts, uomFactor: 1, uomLabel: opts[0].label });
-  }
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!supplierId || !branchId) { toast("Select supplier and branch", "error"); return; }
-    if (lines.some(l => !l.itemId)) { toast("All lines need an item", "error"); return; }
-    setSubmitting(true);
-    try {
-      const res = await api.post("/purchase-orders", {
-        supplierId, branchId, expectedDate: expectedDate || undefined, notes: notes || undefined,
-        items: lines.map(l => ({ itemId: l.itemId, quantity: l.quantity * l.uomFactor, unitCost: l.unitCost })),
-      });
-      toast("Purchase order created", "success");
-      onSaved(res.data.id);
-    } catch (e: any) { toast(e.response?.data?.error || e.message || "Failed", "error"); }
-    finally { setSubmitting(false); }
-  }
-
-  const total = lines.reduce((s, l) => s + l.quantity * l.uomFactor * l.unitCost, 0);
 
   return (
-    <Dialog open={true} title="New Purchase Order (LPO)" onClose={onClose} className="w-full max-w-3xl">
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Supplier" required>
-            <Select value={supplierId} onChange={e => setSupplierId(e.target.value)} required>
-              <option value="">Select supplier</option>
-              {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </Select>
-          </Field>
-          <Field label="Branch" required>
-            <Select value={branchId} onChange={e => setBranchId(e.target.value)} required>
-              <option value="">Select branch</option>
-              {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </Select>
-          </Field>
-          <Field label="Expected Date">
-            <Input type="date" value={expectedDate} onChange={e => setExpectedDate(e.target.value)} />
-          </Field>
-          <Field label="Notes">
-            <Input value={notes} onChange={e => setNotes(e.target.value)} placeholder="Optional notes" />
-          </Field>
+    <div className="min-h-full flex flex-col bg-white">
+      {/* Top bar */}
+      <div className="flex items-center justify-between px-6 py-3 border-b border-blue-200 bg-blue-50">
+        <div className="flex items-center gap-3">
+          <button onClick={onClose} className="flex items-center gap-1 text-sm text-gray-600 hover:text-blue-700 font-medium">
+            <ChevronLeft size={16} />
+            <span className="text-blue-700 underline-offset-2 hover:underline">Purchase Orders</span>
+          </button>
+          <span className="text-gray-300">│</span>
+          <span className="text-sm font-semibold text-gray-700">New LPO</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button onClick={onClose} className="px-4 py-1.5 text-sm border border-gray-200 bg-white rounded text-gray-600 hover:bg-gray-50">Clear</button>
+          <button onClick={handleSave} disabled={save.isPending || !lineCount || !supplierId}
+            className="px-5 py-1.5 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50 font-medium">
+            {save.isPending ? "Saving…" : "Save LPO"}
+          </button>
+        </div>
+      </div>
+
+      {/* Partner Header */}
+      <div className="border-b border-gray-200 px-6 py-4 bg-white">
+        <div className="grid grid-cols-12 gap-x-4 gap-y-3">
+          <div className="col-span-5">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Supplier</label>
+            <div className="relative flex gap-2">
+              <input
+                className="flex-1 border border-gray-300 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"
+                placeholder="Code or name"
+                value={supplierQ}
+                onChange={e => { setSupplierQ(e.target.value); setShowSupplierDrop(true); if (!e.target.value) setSupplierId(""); }}
+                onFocus={() => setShowSupplierDrop(true)}
+                onBlur={() => setTimeout(() => setShowSupplierDrop(false), 150)}
+              />
+              <button type="button" onClick={() => setShowSupplierDrop(v => !v)}
+                className="px-3 py-1.5 border border-gray-300 rounded text-sm text-gray-600 hover:bg-gray-50 bg-white">Search</button>
+              {showSupplierDrop && filteredSuppliers.length > 0 && (
+                <div className="absolute z-50 top-full left-0 mt-1 w-80 bg-white border border-gray-200 rounded shadow-lg max-h-56 overflow-y-auto">
+                  {filteredSuppliers.map((s) => (
+                    <div key={s.id} className="px-3 py-2 hover:bg-blue-50 cursor-pointer text-sm border-b border-gray-100 last:border-0"
+                      onMouseDown={() => { setSupplierId(s.id); setSupplierQ(s.name); setShowSupplierDrop(false); }}>
+                      <span className="font-mono text-xs text-gray-400 mr-2">{s.code}</span><span className="font-medium">{s.name}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="col-span-4">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Supplier name</label>
+            <div className="border border-gray-200 rounded px-3 py-1.5 text-sm bg-gray-50 min-h-[34px] font-semibold text-gray-800">
+              {selectedSupplier?.name ?? <span className="text-gray-400 font-normal">No supplier selected</span>}
+            </div>
+          </div>
+          <div className="col-span-3">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Branch *</label>
+            <select value={branchId} onChange={e => setBranchId(e.target.value)}
+              className="w-full border border-gray-300 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400 bg-gray-50 font-semibold">
+              {(branches ?? []).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+          </div>
+          {selectedSupplier && (
+            <div className="col-span-2">
+              <label className="block text-xs text-gray-400 mb-0.5">Code</label>
+              <div className="text-sm font-mono text-gray-700">{selectedSupplier.code}</div>
+            </div>
+          )}
+          <div className="col-span-3">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Expected By</label>
+            <input type="date" value={expectedDate} onChange={e => setExpectedDate(e.target.value)}
+              className="w-full border border-gray-200 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400" />
+          </div>
+          <div className="col-span-9">
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Remarks</label>
+            <input value={notes} onChange={e => setNotes(e.target.value)} placeholder="Notes / remarks…"
+              className="w-full border border-gray-200 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400" />
+          </div>
+        </div>
+      </div>
+
+      {/* Lines */}
+      <div className="flex-1 px-6 py-4">
+        <div className="border border-gray-200 rounded overflow-hidden">
+          <table className="w-full text-sm">
+            <thead className="bg-gray-50 border-b border-gray-200">{AP_LINE_COLS}</thead>
+            <tbody>
+              {lines.length === 0
+                ? <tr><td colSpan={8} className="text-center py-10 text-gray-400 text-sm">Search for items to add to this order.</td></tr>
+                : lines.map((l, i) => (
+                  <APLineRow key={l._key} lineNum={i + 1} line={l}
+                    onUpdate={updated => setLines(prev => prev.map(x => x._key === updated._key ? updated : x))}
+                    onRemove={() => setLines(prev => prev.filter(x => x._key !== l._key))}
+                    showBatch={false} />
+                ))}
+            </tbody>
+          </table>
+          <AddItemRow onAdd={newLine => setLines(prev => [...prev, newLine])} forPurchase colSpan={8} />
         </div>
 
-        <div>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium">Order Items</span>
-            <Button type="button" size="sm" variant="outline" onClick={() => setLines(p => [...p, emptyLine()])}>
-              <Plus className="h-3.5 w-3.5 mr-1" /> Add Item
-            </Button>
-          </div>
-          <div className="grid grid-cols-12 gap-2 px-1 mb-1">
-            <div className="col-span-5 text-xs font-medium text-muted-foreground">Item / Drug</div>
-            <div className="col-span-2 text-xs font-medium text-muted-foreground">UoM</div>
-            <div className="col-span-2 text-xs font-medium text-muted-foreground">Qty</div>
-            <div className="col-span-2 text-xs font-medium text-muted-foreground">Unit Cost</div>
-          </div>
-          <div className="space-y-2">
-            {lines.map((line, i) => (
-              <div key={i} className="grid grid-cols-12 gap-2 items-center">
-                <div className="col-span-5">
-                  <ItemSearchInput value={line.itemName} onChange={v => updateLine(i, { itemName: v, itemId: v ? line.itemId : "", itemCode: v ? line.itemCode : "" })} onItemSelect={it => handleItemSelect(i, it)} />
-                  {line.itemCode && <div className="text-xs font-mono text-muted-foreground mt-0.5 pl-1 leading-tight">{line.itemCode}</div>}
-                </div>
-                <div className="col-span-2">
-                  {(() => { const opts = line.uomOptions.length > 0 ? line.uomOptions : DEFAULT_UOMS; return (
-                    <Select value={line.uomFactor} onChange={e => { const f = Number(e.target.value); const opt = opts.find(o => o.factor === f); updateLine(i, { uomFactor: f, uomLabel: opt?.label ?? "" }); }}>
-                      {opts.map(o => <option key={o.factor} value={o.factor}>{o.label}</option>)}
-                    </Select>
-                  ); })()}
-                </div>
-                <div className="col-span-2">
-                  <Input type="number" min="0.01" step="0.01" placeholder="Qty" value={line.quantity} onChange={e => updateLine(i, { quantity: parseFloat(e.target.value) || 0 })} />
-                </div>
-                <div className="col-span-2">
-                  <Input type="number" min="0" step="0.01" placeholder="Cost" value={line.unitCost} onChange={e => updateLine(i, { unitCost: parseFloat(e.target.value) || 0 })} />
-                </div>
-                <div className="col-span-1 flex justify-end">
-                  {lines.length > 1 && <button type="button" onClick={() => setLines(p => p.filter((_, idx) => idx !== i))} className="text-destructive p-1"><Trash2 className="h-4 w-4" /></button>}
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="flex justify-end text-sm font-medium mt-2 text-gray-700">
-            Total: KES {fmt(total)}
-          </div>
-        </div>
-
-        <div className="flex justify-end gap-2 pt-2">
-          <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-          <Button type="submit" loading={submitting}>Create LPO</Button>
-        </div>
-      </form>
-    </Dialog>
+        <DocSummaryBar lines={lines} error={save.isError ? ((save.error as any)?.response?.data?.error ?? "Error saving") : null}>
+          <button onClick={onClose} className="px-5 py-2 border border-gray-200 rounded text-sm text-gray-600 hover:bg-gray-50">Cancel</button>
+          <button onClick={handleSave} disabled={save.isPending || !lineCount || !supplierId}
+            className="px-5 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50 text-sm font-medium">
+            {save.isPending ? "Saving…" : "Save LPO"}
+          </button>
+        </DocSummaryBar>
+      </div>
+    </div>
   );
 }
 
+// ─── PO Detail View ───────────────────────────────────────────────────────────
+
 function PODetail({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
   return (
-    <Dialog open={true} title={`Purchase Order ${po.poNo}`} onClose={onClose} className="w-full max-w-3xl">
-      <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-3 text-sm">
-          <div><span className="text-gray-500">Supplier:</span> <span className="font-medium">{po.supplier?.name}</span></div>
-          <div><span className="text-gray-500">Status:</span> <Badge variant={statusColors[po.status] ?? "default"}>{po.status}</Badge></div>
-          <div><span className="text-gray-500">Date:</span> <span>{po.date ? format(new Date(po.date), "dd MMM yyyy") : "—"}</span></div>
-          <div><span className="text-gray-500">Expected:</span> <span>{po.expectedDate ? format(new Date(po.expectedDate), "dd MMM yyyy") : "—"}</span></div>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+      <div className="bg-white rounded-xl shadow-2xl w-full max-w-3xl mx-4 max-h-[90vh] flex flex-col">
+        <div className="flex items-center justify-between px-6 py-4 border-b">
+          <div className="flex items-center gap-3">
+            <h2 className="text-lg font-semibold text-gray-800">{po.poNo}</h2>
+            <StatusBadge status={po.status} />
+          </div>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600">✕</button>
         </div>
-        <Table>
-          <TableHeader><TableRow>
-            <TableHead>Item</TableHead><TableHead>Qty</TableHead><TableHead>Unit Cost</TableHead>
-            <TableHead>Total</TableHead><TableHead>Received</TableHead>
-          </TableRow></TableHeader>
-          <TableBody>
-            {(po.items ?? []).map(item => (
-              <TableRow key={item.id}>
-                <TableCell>{item.item?.name}</TableCell>
-                <TableCell>{item.quantity} {item.item?.uom?.code}</TableCell>
-                <TableCell>KES {item.unitCost.toFixed(2)}</TableCell>
-                <TableCell>KES {(item.quantity * item.unitCost).toFixed(2)}</TableCell>
-                <TableCell>{item.received}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        {po.notes && <p className="text-sm text-gray-500">Notes: {po.notes}</p>}
+        <div className="p-6 overflow-y-auto">
+          <div className="grid grid-cols-2 gap-3 text-sm mb-5">
+            <div><span className="text-gray-500">Supplier: </span><span className="font-medium">{po.supplier?.name}</span></div>
+            <div><span className="text-gray-500">Branch: </span><span className="font-medium">{po.branch?.name}</span></div>
+            <div><span className="text-gray-500">Date: </span><span className="font-medium">{po.date ? new Date(po.date).toLocaleDateString() : "—"}</span></div>
+            <div><span className="text-gray-500">Expected: </span><span className="font-medium">{po.expectedDate ? new Date(po.expectedDate).toLocaleDateString() : "—"}</span></div>
+            {po.notes && <div className="col-span-2"><span className="text-gray-500">Notes: </span><span>{po.notes}</span></div>}
+          </div>
+          <table className="w-full text-sm border-collapse">
+            <thead className="bg-gray-50">
+              <tr>
+                <th className="text-left px-3 py-2 text-xs text-gray-500 border-b">#</th>
+                <th className="text-left px-3 py-2 text-xs text-gray-500 border-b">Item</th>
+                <th className="text-left px-3 py-2 text-xs text-gray-500 border-b">UoM</th>
+                <th className="text-right px-3 py-2 text-xs text-gray-500 border-b">Qty</th>
+                <th className="text-right px-3 py-2 text-xs text-gray-500 border-b">Unit Cost</th>
+                <th className="text-right px-3 py-2 text-xs text-gray-500 border-b">Total</th>
+                <th className="text-right px-3 py-2 text-xs text-gray-500 border-b">Received</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(po.items ?? []).map((item, i) => (
+                <tr key={item.id} className="border-b border-gray-100">
+                  <td className="px-3 py-2 text-xs text-gray-400">{i + 1}</td>
+                  <td className="px-3 py-2">
+                    <div className="font-mono text-xs text-teal-700">{item.item?.code}</div>
+                    <div className="text-sm">{item.item?.name}</div>
+                  </td>
+                  <td className="px-3 py-2 text-sm text-gray-500">{item.item?.uom?.code}</td>
+                  <td className="px-3 py-2 text-right">{item.quantity}</td>
+                  <td className="px-3 py-2 text-right">{fmt(item.unitCost)}</td>
+                  <td className="px-3 py-2 text-right font-medium">{fmt(item.quantity * item.unitCost)}</td>
+                  <td className="px-3 py-2 text-right text-green-600">{item.received}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="flex justify-end mt-3 text-sm font-semibold text-gray-800">
+            Total: KSh {fmt((po.items ?? []).reduce((s, i) => s + i.quantity * i.unitCost, 0))}
+          </div>
+        </div>
       </div>
-    </Dialog>
+    </div>
+  );
+}
+
+// ─── Main Page ────────────────────────────────────────────────────────────────
+
+export default function PurchaseOrders() {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [showEditor, setShowEditor] = useState(false);
+  const [viewPO, setViewPO] = useState<PurchaseOrder | null>(null);
+
+  const { data: posData } = useQuery({ queryKey: ["purchase-orders"], queryFn: () => api.get("/purchase-orders").then(r => r.data) });
+
+  const submitPO = useMutation({
+    mutationFn: (id: string) => api.post(`/purchase-orders/${id}/submit`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["purchase-orders"] }),
+  });
+
+  const cancelPO = useMutation({
+    mutationFn: (id: string) => api.post(`/purchase-orders/${id}/cancel`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["purchase-orders"] }),
+  });
+
+  const pos: PurchaseOrder[] = posData?.data ?? [];
+
+  if (showEditor) {
+    return <POEditor onClose={() => setShowEditor(false)} />;
+  }
+
+  return (
+    <div className="p-6">
+      <div className="flex items-center justify-between mb-5">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-800">Purchase Orders (LPO)</h1>
+          <p className="text-gray-500 text-sm">{posData?.total ?? 0} orders total</p>
+        </div>
+        <button onClick={() => setShowEditor(true)}
+          className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium">
+          <Plus size={16} /> New LPO
+        </button>
+      </div>
+
+      <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+        <table className="w-full text-sm">
+          <thead className="bg-gray-50 border-b border-gray-100">
+            <tr>
+              <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">PO No.</th>
+              <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Supplier</th>
+              <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Branch</th>
+              <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Date</th>
+              <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Expected</th>
+              <th className="text-right px-4 py-3 text-xs text-gray-500 font-medium">Items</th>
+              <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Status</th>
+              <th className="px-4 py-3"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {pos.length === 0 ? (
+              <tr><td colSpan={8} className="text-center py-12 text-gray-400">No purchase orders found</td></tr>
+            ) : pos.map(po => (
+              <tr key={po.id} className="border-b border-gray-50 hover:bg-gray-50">
+                <td className="px-4 py-3 font-mono text-xs text-blue-700 font-medium">{po.poNo}</td>
+                <td className="px-4 py-3 text-gray-700">{po.supplier?.name}</td>
+                <td className="px-4 py-3 text-gray-500">{po.branch?.name}</td>
+                <td className="px-4 py-3 text-gray-500">{po.date ? new Date(po.date).toLocaleDateString() : "—"}</td>
+                <td className="px-4 py-3 text-gray-500">{po.expectedDate ? new Date(po.expectedDate).toLocaleDateString() : "—"}</td>
+                <td className="px-4 py-3 text-right text-gray-500">{po._count?.items ?? 0}</td>
+                <td className="px-4 py-3"><StatusBadge status={po.status} /></td>
+                <td className="px-4 py-3">
+                  <div className="flex items-center gap-2 justify-end">
+                    <button title="View" onClick={() => api.get(`/purchase-orders/${po.id}`).then(r => setViewPO(r.data))}
+                      className="text-gray-400 hover:text-blue-600"><Eye size={15} /></button>
+                    {po.status === "DRAFT" && (
+                      <button title="Submit PO" onClick={() => submitPO.mutate(po.id)}
+                        className="text-gray-400 hover:text-blue-700"><Send size={15} /></button>
+                    )}
+                    {["SUBMITTED", "RECEIVED", "PARTIAL"].includes(po.status) && (
+                      <button title="Create Supplier Invoice" onClick={() => navigate(`/purchasing/supplier-invoices?poId=${po.id}`)}
+                        className="text-gray-400 hover:text-teal-600"><FileText size={15} /></button>
+                    )}
+                    {["DRAFT", "SUBMITTED"].includes(po.status) && (
+                      <button title="Cancel PO" onClick={() => { if (confirm("Cancel this PO?")) cancelPO.mutate(po.id); }}
+                        className="text-gray-400 hover:text-red-600"><XCircle size={15} /></button>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {viewPO && <PODetail po={viewPO} onClose={() => setViewPO(null)} />}
+    </div>
   );
 }
