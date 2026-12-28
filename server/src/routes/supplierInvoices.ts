@@ -62,6 +62,8 @@ router.get("/:id", async (req, res) => {
 
 const SIItemSchema = z.object({
   itemId: z.string(),
+  uomId: z.string().optional(),
+  uomFactor: z.number().min(0.0001).default(1),
   quantity: z.number().positive(),
   unitCost: z.number().min(0),
   discount: z.number().min(0).default(0),
@@ -82,7 +84,7 @@ const SISchema = z.object({
   items: z.array(SIItemSchema).min(1),
 });
 
-function calcSITotals(items: { itemId: string; quantity: number; unitCost: number; discount: number; taxRate: number; batchNo?: string; expiryDate?: string; mfgDate?: string }[]) {
+function calcSITotals(items: { itemId: string; uomId?: string; uomFactor: number; quantity: number; unitCost: number; discount: number; taxRate: number; batchNo?: string; expiryDate?: string; mfgDate?: string }[]) {
   let subTotal = 0;
   let taxAmount = 0;
   const lines = items.map(i => {
@@ -90,7 +92,7 @@ function calcSITotals(items: { itemId: string; quantity: number; unitCost: numbe
     const lineTax = lineAmt * (i.taxRate / 100);
     subTotal += lineAmt;
     taxAmount += lineTax;
-    return { ...i, taxAmount: lineTax, amount: lineAmt + lineTax, batchNo: i.batchNo, expiryDate: i.expiryDate, mfgDate: i.mfgDate };
+    return { ...i, taxAmount: lineTax, amount: lineAmt + lineTax };
   });
   return { lines, subTotal, taxAmount, total: subTotal + taxAmount };
 }
@@ -122,6 +124,8 @@ router.post("/", async (req, res) => {
       items: {
         create: lines.map(l => ({
           itemId: l.itemId,
+          uomId: l.uomId || null,
+          uomFactor: l.uomFactor ?? 1,
           quantity: l.quantity,
           unitCost: l.unitCost,
           discount: l.discount,
@@ -164,6 +168,8 @@ router.put("/:id", async (req, res) => {
       items: {
         create: lines.map(l => ({
           itemId: l.itemId,
+          uomId: l.uomId || null,
+          uomFactor: l.uomFactor ?? 1,
           quantity: l.quantity,
           unitCost: l.unitCost,
           discount: l.discount,
@@ -195,16 +201,29 @@ router.post("/:id/post", async (req, res) => {
   const warehouse = invoice.branch.warehouses[0];
   if (!warehouse) return res.status(400).json({ error: "No default warehouse for this branch" });
 
+  const valuationSetting = await prisma.setting.findUnique({ where: { key: "inventory_valuation" } });
+  const valuation = valuationSetting?.value ?? "WAVG";
+
   await prisma.$transaction(async (tx) => {
     for (const item of invoice.items) {
+      const factor = item.uomFactor ?? 1;
+      const baseQty = item.quantity * factor;
+      const costPerPCS = factor > 1 ? item.unitCost / factor : item.unitCost;
+
       if (item.batchNo) {
         const existing = await tx.stockBatch.findFirst({
           where: { batchNo: item.batchNo, itemId: item.itemId, warehouseId: warehouse.id },
         });
         if (existing) {
+          let newCost: number;
+          if (valuation === "WAVG") {
+            newCost = (existing.quantity * existing.costPrice + baseQty * costPerPCS) / (existing.quantity + baseQty);
+          } else {
+            newCost = costPerPCS; // FIFO or LAST_COST: store the per-PCS cost
+          }
           await tx.stockBatch.update({
             where: { id: existing.id },
-            data: { quantity: existing.quantity + item.quantity, costPrice: item.unitCost },
+            data: { quantity: existing.quantity + baseQty, costPrice: +newCost.toFixed(6) },
           });
         } else {
           await tx.stockBatch.create({
@@ -212,8 +231,8 @@ router.post("/:id/post", async (req, res) => {
               batchNo: item.batchNo,
               itemId: item.itemId,
               warehouseId: warehouse.id,
-              quantity: item.quantity,
-              costPrice: item.unitCost,
+              quantity: baseQty,
+              costPrice: +costPerPCS.toFixed(6),
               supplierId: invoice.supplierId,
               expiryDate: item.expiryDate ?? undefined,
               mfgDate: item.mfgDate ?? undefined,
@@ -226,11 +245,11 @@ router.post("/:id/post", async (req, res) => {
           type: "PURCHASE",
           itemId: item.itemId,
           warehouseId: warehouse.id,
-          quantity: item.quantity,
+          quantity: baseQty,
           userId,
           reference: invoice.invoiceNo,
           batchNo: item.batchNo ?? undefined,
-          costPrice: item.unitCost,
+          costPrice: +costPerPCS.toFixed(6),
         },
       });
     }

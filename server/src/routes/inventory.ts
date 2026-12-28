@@ -157,17 +157,29 @@ router.post("/grn/:id/post", async (req, res) => {
   const warehouse = grn.branch.warehouses[0];
   if (!warehouse) return res.status(400).json({ error: "No default warehouse for this branch" });
 
+  const valuationSetting = await prisma.setting.findUnique({ where: { key: "inventory_valuation" } });
+  const valuation = valuationSetting?.value ?? "WAVG";
+
   await prisma.$transaction(async (tx) => {
     for (const item of grn.items) {
-      const baseQty = item.quantity * (item.uomFactor ?? 1);
+      const factor = item.uomFactor ?? 1;
+      const baseQty = item.quantity * factor;
+      const costPerPCS = factor > 1 ? item.unitCost / factor : item.unitCost;
+
       if (item.batchNo) {
         const existing = await tx.stockBatch.findFirst({
           where: { batchNo: item.batchNo, itemId: item.itemId, warehouseId: warehouse.id },
         });
         if (existing) {
+          let newCost: number;
+          if (valuation === "WAVG") {
+            newCost = (existing.quantity * existing.costPrice + baseQty * costPerPCS) / (existing.quantity + baseQty);
+          } else {
+            newCost = costPerPCS;
+          }
           await tx.stockBatch.update({
             where: { id: existing.id },
-            data: { quantity: existing.quantity + baseQty, costPrice: item.unitCost },
+            data: { quantity: existing.quantity + baseQty, costPrice: +newCost.toFixed(6) },
           });
         } else {
           const batch = await tx.stockBatch.create({
@@ -176,7 +188,7 @@ router.post("/grn/:id/post", async (req, res) => {
               itemId: item.itemId,
               warehouseId: warehouse.id,
               quantity: baseQty,
-              costPrice: item.unitCost,
+              costPrice: +costPerPCS.toFixed(6),
               supplierId: grn.supplierId,
               expiryDate: item.expiryDate ?? undefined,
               mfgDate: item.mfgDate ?? undefined,
@@ -194,7 +206,7 @@ router.post("/grn/:id/post", async (req, res) => {
           userId,
           reference: grn.grnNo,
           batchNo: item.batchNo,
-          costPrice: item.unitCost,
+          costPrice: +costPerPCS.toFixed(6),
         },
       });
     }
@@ -224,6 +236,26 @@ const GoodsReceiptSchema = z.object({
   reference: z.string().optional(),
   notes: z.string().optional(),
   items: z.array(ReceiptItemSchema).min(1),
+});
+
+router.get("/goods-receipt/:ref", async (req, res) => {
+  const movements = await prisma.stockMovement.findMany({
+    where: { type: "RECEIPT", reference: req.params.ref },
+    include: { item: { select: { id: true, code: true, name: true, uom: { select: { name: true } } } }, warehouse: true, user: { select: { name: true } } },
+    orderBy: { date: "asc" },
+  });
+  if (!movements.length) return res.status(404).json({ error: "Receipt not found" });
+  res.json({ reference: req.params.ref, date: movements[0].date, warehouse: movements[0].warehouse, user: movements[0].user, lines: movements });
+});
+
+router.get("/goods-issue/:ref", async (req, res) => {
+  const movements = await prisma.stockMovement.findMany({
+    where: { type: "ISSUE", reference: req.params.ref },
+    include: { item: { select: { id: true, code: true, name: true, uom: { select: { name: true } } } }, warehouse: true, user: { select: { name: true } } },
+    orderBy: { date: "asc" },
+  });
+  if (!movements.length) return res.status(404).json({ error: "Issue not found" });
+  res.json({ reference: req.params.ref, date: movements[0].date, warehouse: movements[0].warehouse, user: movements[0].user, lines: movements });
 });
 
 router.post("/goods-receipt", async (req, res) => {

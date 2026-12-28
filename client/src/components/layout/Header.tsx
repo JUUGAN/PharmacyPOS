@@ -8,7 +8,7 @@ const TITLES: Record<string, string> = {
   "/inventory/expiry": "Expiry Alerts",
   "/masters/branches": "Branches", "/masters/business-partners": "Business Partners",
   "/masters/items": "Items / Drug Catalog", "/masters/accounts": "Chart of Accounts",
-  "/reports/daily": "Daily Sales Report", "/reports/sales": "Sales History",
+  "/reports/daily": "Daily Sales Report", "/reports/sales": "Sales History", "/reports/stock-ledger": "Item Ledger",
   "/reports/stock": "Stock Report", "/settings": "Settings",
 };
 

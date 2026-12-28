@@ -1,8 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Eye, Send, XCircle, FileText, ChevronLeft } from "lucide-react";
 import { DatePicker } from "../../components/ui/DatePicker";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams, useLocation } from "react-router-dom";
 import api from "../../lib/api";
 import { DocLine, APLineRow, AddItemRow, DocSummaryBar, computeTotals } from "../../components/DocLineRow";
 import { DateRangeFilter } from "../../components/DateRangeFilter";
@@ -39,11 +39,12 @@ const AP_LINE_COLS = (
   <tr>
     <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-center w-8">#</th>
     <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-left">ITEM</th>
-    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right">QUANTITY</th>
-    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-left">UOM</th>
-    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right">UNIT COST</th>
-    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right">DISC. %</th>
-    <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-right">LINE TOTAL</th>
+    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-20">QUANTITY</th>
+    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-left w-24">UOM</th>
+    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-28">UNIT COST</th>
+    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-20">DISC. %</th>
+    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-20">TAX %</th>
+    <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-right w-28">LINE TOTAL</th>
     <th className="w-8"></th>
   </tr>
 );
@@ -88,7 +89,7 @@ function POEditor({ onClose }: { onClose: () => void }) {
       supplierId, branchId,
       expectedDate: expectedDate || undefined,
       notes: notes || undefined,
-      items: valid.map(l => ({ itemId: l.itemId, uomId: l.uomId, quantity: l.qty, unitCost: l.price, discount: l.discount })),
+      items: valid.map(l => ({ itemId: l.itemId, uomId: l.uomId, uomFactor: l.uomFactor ?? 1, quantity: l.qty, unitCost: l.price, discount: l.discount })),
     });
   }
 
@@ -174,8 +175,8 @@ function POEditor({ onClose }: { onClose: () => void }) {
 
       {/* Lines */}
       <div className="flex-1 px-6 py-4">
-        <div className="border border-gray-200 rounded overflow-hidden">
-          <table className="w-full text-sm">
+        <div className="border border-gray-200 rounded overflow-x-auto">
+          <table className="w-full min-w-[700px] text-sm">
             <thead className="bg-gray-50 border-b border-gray-200">{AP_LINE_COLS}</thead>
             <tbody>
               {lines.length === 0
@@ -267,8 +268,15 @@ function PODetail({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
 export default function PurchaseOrders() {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const location = useLocation();
+  const returnTo: string | undefined = (location.state as any)?.returnTo;
+  const returnLabel: string = (location.state as any)?.returnLabel ?? "Items";
+  const [searchParams] = useSearchParams();
+  const openParam = searchParams.get("open") ?? "";
   const [showEditor, setShowEditor] = useState(false);
   const [viewPO, setViewPO] = useState<PurchaseOrder | null>(null);
+  const [search, setSearch] = useState(() => openParam || "");
+  const [autoOpened, setAutoOpened] = useState(false);
   const [dateFrom, setDateFrom] = useState(() => { const d = new Date(); d.setDate(1); return d.toISOString().slice(0, 10); });
   const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
 
@@ -288,7 +296,16 @@ export default function PurchaseOrders() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["purchase-orders"] }),
   });
 
-  const pos: PurchaseOrder[] = posData?.data ?? [];
+  const allPos: PurchaseOrder[] = posData?.data ?? [];
+  const pos = search
+    ? allPos.filter(p => p.poNo?.toLowerCase().includes(search.toLowerCase()) || p.supplier?.name?.toLowerCase().includes(search.toLowerCase()))
+    : allPos;
+
+  useEffect(() => {
+    if (openParam && !autoOpened && pos.length === 1) {
+      api.get(`/purchase-orders/${pos[0].id}`).then(r => { setViewPO(r.data); setAutoOpened(true); });
+    }
+  }, [openParam, pos, autoOpened]);
 
   if (showEditor) {
     return <POEditor onClose={() => setShowEditor(false)} />;
@@ -296,6 +313,11 @@ export default function PurchaseOrders() {
 
   return (
     <div className="p-6">
+      {returnTo && (
+        <button onClick={() => navigate(returnTo)} className="flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700 font-medium mb-3">
+          <ChevronLeft size={15} /> Back to {returnLabel}
+        </button>
+      )}
       <div className="flex items-center justify-between mb-5">
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Purchase Orders (LPO)</h1>
@@ -307,8 +329,10 @@ export default function PurchaseOrders() {
         </button>
       </div>
 
-      <div className="mb-4">
+      <div className="mb-4 flex items-center gap-3 flex-wrap">
         <DateRangeFilter from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
+        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search PO no. or supplier…"
+          className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200 w-52" />
       </div>
 
       <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">

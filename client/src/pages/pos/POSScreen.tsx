@@ -17,7 +17,7 @@ interface UomOption { id: string; code: string; name: string; factor: number; }
 
 interface CartItem {
   itemId: string; name: string; itemCode: string; genericName?: string;
-  uomId: string; uom: string; uomOptions: UomOption[];
+  uomId: string; uom: string; uomFactor: number; uomOptions: UomOption[];
   basePrice: number; insurancePrice: number; costPrice: number;
   quantity: number; unitPrice: number; discount: number;
   taxRate: number; taxAmount: number; lineTotal: number;
@@ -472,7 +472,7 @@ export default function POSScreen() {
       const lineTotal = 1 * basePrice + taxAmount;
       return [...prev, {
         itemId: item.id, name: item.name, itemCode: item.code ?? "", genericName: item.genericName,
-        uomId: item.uom?.id ?? "", uom: item.uom?.code ?? "", uomOptions,
+        uomId: item.uom?.id ?? "", uom: item.uom?.code ?? "", uomFactor: 1, uomOptions,
         basePrice: item.sellingPrice, insurancePrice: item.insurancePrice ?? 0,
         costPrice: item.avgCostPrice ?? 0,
         quantity: 1, unitPrice: basePrice, discount: 0,
@@ -502,7 +502,7 @@ export default function POSScreen() {
       const opt = c.uomOptions.find(o => o.id === uomId);
       if (!opt) return prev;
       const newPrice = +(c.basePrice * opt.factor).toFixed(2);
-      u[idx] = { ...c, uomId, uom: opt.code, unitPrice: newPrice, ...calcLine({ ...c, uomId, uom: opt.code, unitPrice: newPrice }) };
+      u[idx] = { ...c, uomId, uom: opt.code, uomFactor: opt.factor, unitPrice: newPrice, ...calcLine({ ...c, uomId, uom: opt.code, uomFactor: opt.factor, unitPrice: newPrice }) };
       return u;
     });
   };
@@ -552,7 +552,7 @@ export default function POSScreen() {
       prescriptionNo: prescriptionNo || undefined,
       doctorName: doctorName || undefined,
       invoiceDiscount: invoiceDiscount > 0 ? invoiceDiscount : undefined,
-      items: cart.map(c => ({ itemId: c.itemId, quantity: c.quantity, unitPrice: c.unitPrice, discount: c.discount, taxRate: c.taxRate, batchNo: c.batchNo })),
+      items: cart.map(c => ({ itemId: c.itemId, uomId: c.uomId, uomFactor: c.uomFactor ?? 1, quantity: c.quantity, unitPrice: c.unitPrice, discount: c.discount, taxRate: c.taxRate, batchNo: c.batchNo })),
       payments: payments.filter(p => p.amount > 0),
     }).then(r => r.data as Invoice),
     onSuccess: (inv) => {

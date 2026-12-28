@@ -9,6 +9,8 @@ const PAY_METHODS = ["CASH", "MPESA", "INSURANCE", "CREDIT", "CHEQUE", "CARD"] a
 
 const InvoiceItemSchema = z.object({
   itemId: z.string(),
+  uomId: z.string().optional(),
+  uomFactor: z.number().min(0.0001).default(1),
   quantity: z.number().positive(),
   unitPrice: z.number().min(0),
   discount: z.number().min(0).max(100).optional(),
@@ -37,7 +39,7 @@ const InvoiceSchema = z.object({
   })).optional(),
 });
 
-function calcTotals(items: { itemId: string; quantity: number; unitPrice: number; discount?: number; taxRate?: number; batchNo?: string }[], invoiceDiscount = 0) {
+function calcTotals(items: { itemId: string; uomId?: string; uomFactor?: number; quantity: number; unitPrice: number; discount?: number; taxRate?: number; batchNo?: string }[], invoiceDiscount = 0) {
   let subTotal = 0, taxAmount = 0, discount = 0;
   const lines = items.map(i => {
     const gross = i.quantity * i.unitPrice;
@@ -213,6 +215,8 @@ router.post("/", async (req, res) => {
         items: {
           create: lines.map(l => ({
             itemId: l.itemId,
+            uomId: l.uomId || null,
+            uomFactor: l.uomFactor ?? 1,
             quantity: l.quantity,
             unitPrice: l.unitPrice,
             discount: l.discount ?? 0,
@@ -241,18 +245,19 @@ router.post("/", async (req, res) => {
         })),
       });
     }
-    // Deduct stock FIFO by expiry
+    // Deduct stock FIFO by expiry (quantities in base PCS unit)
+    const wh = await tx.warehouse.findFirst({ where: { branchId: data.branchId, isDefault: true } });
     for (const line of lines) {
+      const baseQty = line.quantity * (line.uomFactor ?? 1);
       const itemMeta = await tx.item.findUnique({ where: { id: line.itemId }, select: { isInventoryItem: true, name: true } });
       if (itemMeta?.isInventoryItem !== false) {
-        // Guard against negative stock
         const stock = await tx.stockBatch.aggregate({ where: { itemId: line.itemId }, _sum: { quantity: true } });
         const available = stock._sum.quantity ?? 0;
-        if (available < line.quantity) {
-          throw new Error(`Insufficient stock for "${itemMeta?.name ?? line.itemId}". Available: ${available}, required: ${line.quantity}`);
+        if (available < baseQty) {
+          throw new Error(`Insufficient stock for "${itemMeta?.name ?? line.itemId}". Available: ${available} PCS, required: ${baseQty} PCS`);
         }
       }
-      let remaining = line.quantity;
+      let remaining = baseQty;
       const batches = await tx.stockBatch.findMany({
         where: { itemId: line.itemId, quantity: { gt: 0 } },
         orderBy: { expiryDate: "asc" },
@@ -263,10 +268,9 @@ router.post("/", async (req, res) => {
         await tx.stockBatch.update({ where: { id: batch.id }, data: { quantity: batch.quantity - take } });
         remaining -= take;
       }
-      const wh = await tx.warehouse.findFirst({ where: { branchId: data.branchId, isDefault: true } });
       if (wh) {
         await tx.stockMovement.create({
-          data: { type: "SALE", itemId: line.itemId, warehouseId: wh.id, quantity: -line.quantity, reference: invoiceNo, userId: req.user?.userId },
+          data: { type: "SALE", itemId: line.itemId, warehouseId: wh.id, quantity: -baseQty, reference: invoiceNo, userId: req.user?.userId },
         });
       }
     }

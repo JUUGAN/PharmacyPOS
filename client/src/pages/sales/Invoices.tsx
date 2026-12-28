@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useSearchParams, useNavigate } from "react-router-dom";
+import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import { DateRangeFilter } from "../../components/DateRangeFilter";
 import { Search, Eye, X, Plus, AlertTriangle, DollarSign, Ban, ChevronLeft } from "lucide-react";
 import { DatePicker } from "../../components/ui/DatePicker";
@@ -447,7 +447,7 @@ function InvoiceEditor({ onClose }: { onClose: () => void }) {
       customerId: customerId || undefined, branchId, date,
       dueDate: dueDate || undefined, notes: notes || undefined,
       prescriptionNo: prescriptionNo || undefined, doctorName: doctorName || undefined,
-      items: lines.filter(l => l.itemId).map(l => ({ itemId: l.itemId, uomId: l.uomId, quantity: l.qty, unitPrice: l.price, discount: l.discount, taxRate: l.taxRate })),
+      items: lines.filter(l => l.itemId).map(l => ({ itemId: l.itemId, uomId: l.uomId, uomFactor: l.uomFactor ?? 1, quantity: l.qty, unitPrice: l.price, discount: l.discount, taxRate: l.taxRate })),
       payments: payments.filter(p => parseFloat(p.amount) > 0).map(p => ({ method: p.method, amount: parseFloat(p.amount), ...(p.method === "MPESA" ? { mpesaRef: p.ref } : {}), ...(p.method === "CHEQUE" ? { chequeNo: p.ref } : {}) })),
     }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["invoices"] }); onClose(); },
@@ -546,8 +546,8 @@ function InvoiceEditor({ onClose }: { onClose: () => void }) {
 
       {/* Lines */}
       <div className="flex-1 px-6 py-4">
-        <div className="border border-gray-200 rounded overflow-hidden">
-          <table className="w-full text-sm">
+        <div className="border border-gray-200 rounded overflow-x-auto">
+          <table className="w-full min-w-[800px] text-sm">
             <thead className="bg-gray-50 border-b border-gray-200">{AR_COLS}</thead>
             <tbody>
               {lines.length === 0
@@ -608,6 +608,10 @@ const PAY_FILTERS = ["ALL", "UNPAID", "PARTIAL", "PAID"];
 
 export default function Invoices() {
   const qc = useQueryClient();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const returnTo: string | undefined = (location.state as any)?.returnTo;
+  const returnLabel: string = (location.state as any)?.returnLabel ?? "Items";
   const [urlParams] = useSearchParams();
   const openParam = urlParams.get("open") ?? "";
   const [search, setSearch] = useState(() => openParam || "");
@@ -654,6 +658,11 @@ export default function Invoices() {
 
   return (
     <div className="p-6">
+      {returnTo && (
+        <button onClick={() => navigate(returnTo)} className="flex items-center gap-1 text-sm text-teal-600 hover:text-teal-700 font-medium mb-3">
+          <ChevronLeft size={15} /> Back to {returnLabel}
+        </button>
+      )}
       <div className="flex items-center justify-between mb-5">
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Sales Invoices</h1>

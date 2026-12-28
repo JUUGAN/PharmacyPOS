@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useNavigate, useLocation, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Plus, Edit2, Package, AlertCircle, Trash2,
@@ -29,15 +30,35 @@ interface BusinessPartner { id: string; code: string; name: string; }
 // ─── Stock Audit Modal ───────────────────────────────────────────────────────
 
 const MOVE_TYPE_LABEL: Record<string, { label: string; color: string }> = {
-  GRN: { label: "GRN", color: "bg-emerald-100 text-emerald-700" },
-  SALE: { label: "Sale", color: "bg-blue-100 text-blue-700" },
-  ADJUSTMENT: { label: "Adjustment", color: "bg-amber-100 text-amber-700" },
-  COUNT_VARIANCE: { label: "Count", color: "bg-purple-100 text-purple-700" },
-  OPENING: { label: "Opening", color: "bg-slate-100 text-slate-700" },
-  WRITEOFF: { label: "Write-off", color: "bg-red-100 text-red-700" },
+  GRN:            { label: "GRN",        color: "bg-emerald-100 text-emerald-700" },
+  PURCHASE:       { label: "Purchase",   color: "bg-emerald-100 text-emerald-700" },
+  RECEIPT:        { label: "Receipt",    color: "bg-teal-100 text-teal-700" },
+  SALE:           { label: "Sale",       color: "bg-blue-100 text-blue-700" },
+  RETURN:         { label: "Return",     color: "bg-orange-100 text-orange-700" },
+  ISSUE:          { label: "Issue",      color: "bg-red-100 text-red-700" },
+  ADJUSTMENT:     { label: "Adjustment", color: "bg-amber-100 text-amber-700" },
+  COUNT_VARIANCE: { label: "Count",      color: "bg-purple-100 text-purple-700" },
+  OPENING:        { label: "Opening",    color: "bg-slate-100 text-slate-700" },
+  WRITEOFF:       { label: "Write-off",  color: "bg-red-100 text-red-700" },
+  TRANSFER:       { label: "Transfer",   color: "bg-cyan-100 text-cyan-700" },
+  VOID:           { label: "Void",       color: "bg-gray-100 text-gray-600" },
 };
 
+function refDocUrl(ref: string): string | null {
+  if (ref.startsWith("SINV-") || ref.startsWith("APCM-")) return `/purchasing/supplier-invoices?open=${ref}`;
+  if (ref.startsWith("INV-") || ref.startsWith("CM-")) return `/sales/invoices?open=${ref}`;
+  if (ref.startsWith("GRN-")) return `/inventory/grn?open=${ref}`;
+  if (ref.startsWith("PO-")) return `/purchasing/purchase-orders?open=${ref}`;
+  if (ref.startsWith("ADJ-")) return `/inventory/adjustments?open=${ref}`;
+  if (ref.startsWith("QT-")) return `/sales/quotations?open=${ref}`;
+  if (ref.startsWith("RCP-")) return `/inventory/goods-receipt?open=${ref}`;
+  if (ref.startsWith("ISS-")) return `/inventory/goods-issue?open=${ref}`;
+  return null;
+}
+
 function StockAuditModal({ item, onClose }: { item: { id: string; code: string; name: string; uom?: { code: string } }; onClose: () => void }) {
+  const navigate = useNavigate();
+  const location = useLocation();
   const [page, setPage] = useState(1);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -60,6 +81,11 @@ function StockAuditModal({ item, onClose }: { item: { id: string; code: string; 
   return (
     <Dialog open onClose={onClose} title={`Stock Audit — ${item.code} · ${item.name}`} className="w-full max-w-4xl">
       <div className="space-y-4">
+        <div className="flex justify-end -mt-2">
+          <button onClick={() => { onClose(); navigate(`/reports/stock-ledger?item=${item.id}`); }} className="text-xs text-teal-600 hover:text-teal-700 font-medium underline-offset-2 hover:underline">
+            Open in Item Ledger →
+          </button>
+        </div>
         {/* Stock summary */}
         <div className="grid grid-cols-3 gap-3">
           <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3">
@@ -126,7 +152,13 @@ function StockAuditModal({ item, onClose }: { item: { id: string; code: string; 
                   <TableRow key={m.id}>
                     <TableCell className="text-xs font-mono whitespace-nowrap">{new Date(m.date).toLocaleString("en-KE", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}</TableCell>
                     <TableCell><span className={`text-xs px-2 py-0.5 rounded-full font-medium ${cfg.color}`}>{cfg.label}</span></TableCell>
-                    <TableCell className="text-xs font-mono">{m.reference ?? "—"}</TableCell>
+                    <TableCell className="text-xs font-mono">
+                      {m.reference
+                        ? (() => { const url = refDocUrl(m.reference); return url
+                            ? <button onClick={() => { onClose(); navigate(url, { state: { returnTo: `/reports/stock-ledger?item=${item.id}`, returnLabel: "Stock Ledger" } }); }} className="text-teal-700 hover:underline font-semibold">{m.reference}</button>
+                            : <span>{m.reference}</span>; })()
+                        : "—"}
+                    </TableCell>
                     <TableCell className="text-xs font-mono">{m.batchNo ?? "—"}</TableCell>
                     <TableCell className="text-xs">{m.warehouse?.name ?? "—"}</TableCell>
                     <TableCell className="text-right font-mono text-sm">
@@ -1235,10 +1267,13 @@ function UoMTab({ uoms }: { uoms: UOM[] }) {
 // ─── Main Items page ──────────────────────────────────────────────────────────
 
 export default function Items() {
+  const [urlParams] = useSearchParams();
+  const auditItemId = urlParams.get("audit") ?? "";
   const [masterTab, setMasterTab] = useState("items");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<any | undefined>();
   const [stockAuditItem, setStockAuditItem] = useState<any | null>(null);
+  const [auditAutoOpened, setAuditAutoOpened] = useState(false);
   const [search, setSearch] = useState("");
   const [catFilter, setCatFilter] = useState("");
   const [groupFilter, setGroupFilter] = useState("");
@@ -1261,6 +1296,12 @@ export default function Items() {
     queryKey: ["suppliers-list"],
     queryFn: () => api.get("/business-partners", { params: { type: "SUPPLIER", limit: 500 } }).then(r => r.data.data),
   });
+
+  useEffect(() => {
+    if (!auditItemId || auditAutoOpened || !data?.data?.length) return;
+    const match = data.data.find((it: any) => it.id === auditItemId);
+    if (match) { setStockAuditItem(match); setAuditAutoOpened(true); }
+  }, [auditItemId, data, auditAutoOpened]);
 
   const openEdit = async (item: any) => {
     const detail = await api.get(`/items/${item.id}`).then(r => r.data);

@@ -7,6 +7,7 @@ const router = Router();
 const LineSchema = z.object({
   itemId: z.string(),
   uomId: z.string(),
+  uomFactor: z.number().min(0.0001).default(1),
   qty: z.number().positive(),
   unitPrice: z.number().min(0),
   discount: z.number().min(0).max(100).default(0),
@@ -105,7 +106,7 @@ router.post("/", async (req, res) => {
       validUntil: data.validUntil ? new Date(data.validUntil) : undefined,
       notes: data.notes,
       subTotal, discount, taxAmount, total,
-      lines: { create: computed.map(l => ({ itemId: l.itemId, uomId: l.uomId, qty: l.qty, unitPrice: l.unitPrice, discount: l.discount, taxRate: l.taxRate, taxAmount: l.taxAmount, lineTotal: l.lineTotal })) },
+      lines: { create: computed.map(l => ({ itemId: l.itemId, uomId: l.uomId, uomFactor: l.uomFactor ?? 1, qty: l.qty, unitPrice: l.unitPrice, discount: l.discount, taxRate: l.taxRate, taxAmount: l.taxAmount, lineTotal: l.lineTotal })) },
     },
     include: { customer: true, lines: { include: { item: true, uom: true } } },
   });
@@ -130,7 +131,7 @@ router.put("/:id", async (req, res) => {
         validUntil: data.validUntil ? new Date(data.validUntil) : null,
         notes: data.notes,
         subTotal, discount, taxAmount, total,
-        lines: { create: computed.map(l => ({ itemId: l.itemId, uomId: l.uomId, qty: l.qty, unitPrice: l.unitPrice, discount: l.discount, taxRate: l.taxRate, taxAmount: l.taxAmount, lineTotal: l.lineTotal })) },
+        lines: { create: computed.map(l => ({ itemId: l.itemId, uomId: l.uomId, uomFactor: l.uomFactor ?? 1, qty: l.qty, unitPrice: l.unitPrice, discount: l.discount, taxRate: l.taxRate, taxAmount: l.taxAmount, lineTotal: l.lineTotal })) },
       },
       include: { customer: true, lines: { include: { item: true, uom: true } } },
     });
@@ -181,6 +182,8 @@ router.post("/:id/convert", async (req, res) => {
         items: {
           create: quot.lines.map(l => ({
             itemId: l.itemId,
+            uomId: l.uomId,
+            uomFactor: l.uomFactor ?? 1,
             quantity: l.qty,
             unitPrice: l.unitPrice,
             discount: l.discount,
@@ -199,8 +202,10 @@ router.post("/:id/convert", async (req, res) => {
       const itemMeta = await tx.item.findUnique({ where: { id: line.itemId }, select: { isInventoryItem: true, name: true } });
       if (itemMeta?.isInventoryItem === false) continue;
 
+      const factor = line.uomFactor ?? 1;
+      const baseQty = line.qty * factor;
       const chosenBatchNo = batchMap[line.id];
-      let remaining = line.qty;
+      let remaining = baseQty;
 
       if (chosenBatchNo) {
         // Deduct from the user-selected batch first, then fall back to FIFO
@@ -224,7 +229,7 @@ router.post("/:id/convert", async (req, res) => {
       const wh = await tx.warehouse.findFirst({ where: { branchId: quot.branchId, isDefault: true } });
       if (wh) {
         await tx.stockMovement.create({
-          data: { type: "SALE", itemId: line.itemId, warehouseId: wh.id, quantity: -line.qty, reference: invoiceNo, userId: userId ?? undefined, batchNo: batchMap[line.id] || undefined },
+          data: { type: "SALE", itemId: line.itemId, warehouseId: wh.id, quantity: -baseQty, reference: invoiceNo, userId: userId ?? undefined, batchNo: batchMap[line.id] || undefined },
         });
       }
     }

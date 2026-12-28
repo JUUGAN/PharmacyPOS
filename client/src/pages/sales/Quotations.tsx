@@ -13,7 +13,7 @@ interface Customer { id: string; code: string; name: string; phone?: string; }
 interface Branch { id: string; code: string; name: string; }
 
 interface QuotLine {
-  id?: string; itemId: string; uomId: string; qty: number; unitPrice: number; discount: number;
+  id?: string; itemId: string; uomId: string; uomFactor?: number; qty: number; unitPrice: number; discount: number;
   taxRate: number; taxAmount: number; lineTotal: number;
   uom?: { code: string }; item?: { name: string; code: string };
 }
@@ -73,8 +73,8 @@ function QuotEditor({ existing, onClose }: { existing?: Quotation; onClose: () =
     (existing?.lines ?? []).map(l => ({
       _key: l.id ?? String(Math.random()),
       itemId: l.itemId, itemCode: l.item?.code ?? "", itemName: l.item?.name ?? "",
-      uomId: l.uomId, uomCode: l.uom?.code ?? "",
-      uomOptions: l.uomId ? [{ id: l.uomId, code: l.uom?.code ?? "PCS", factor: 1 }] : [],
+      uomId: l.uomId, uomCode: l.uom?.code ?? "", uomFactor: l.uomFactor ?? 1,
+      uomOptions: l.uomId ? [{ id: l.uomId, code: l.uom?.code ?? "PCS", factor: l.uomFactor ?? 1 }] : [],
       qty: l.qty, price: l.unitPrice, discount: l.discount, taxRate: l.taxRate,
       available: 0, costPrice: 0,
     }))
@@ -107,7 +107,7 @@ function QuotEditor({ existing, onClose }: { existing?: Quotation; onClose: () =
     save.mutate({
       customerId: customerId || undefined, branchId,
       validUntil: validUntil || undefined, notes: notes || undefined,
-      lines: valid.map(l => ({ itemId: l.itemId, uomId: l.uomId, qty: l.qty, unitPrice: l.price, discount: l.discount, taxRate: l.taxRate })),
+      lines: valid.map(l => ({ itemId: l.itemId, uomId: l.uomId, uomFactor: l.uomFactor ?? 1, qty: l.qty, unitPrice: l.price, discount: l.discount, taxRate: l.taxRate })),
     });
   }
 
@@ -219,8 +219,8 @@ function QuotEditor({ existing, onClose }: { existing?: Quotation; onClose: () =
 
       {/* Lines */}
       <div className="flex-1 px-6 py-4">
-        <div className="border border-gray-200 rounded overflow-hidden">
-          <table className="w-full text-sm">
+        <div className="border border-gray-200 rounded overflow-x-auto">
+          <table className="w-full min-w-[800px] text-sm">
             <thead className="bg-gray-50 border-b border-gray-200">{AR_COLS}</thead>
             <tbody>
               {lines.length === 0 ? (

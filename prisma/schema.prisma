@@ -454,14 +454,16 @@ model PurchaseOrder {
 }
 
 model PurchaseOrderItem {
-  id       String        @id @default(cuid())
-  poId     String
-  po       PurchaseOrder @relation(fields: [poId], references: [id])
-  itemId   String
-  item     Item          @relation(fields: [itemId], references: [id])
-  quantity Float
-  unitCost Float
-  received Float         @default(0)
+  id        String        @id @default(cuid())
+  poId      String
+  po        PurchaseOrder @relation(fields: [poId], references: [id])
+  itemId    String
+  item      Item          @relation(fields: [itemId], references: [id])
+  uomId     String?
+  uomFactor Float         @default(1)
+  quantity  Float
+  unitCost  Float
+  received  Float         @default(0)
 }
 
 // GRNStatus: DRAFT | POSTED | CANCELLED
@@ -545,6 +547,8 @@ model SupplierInvoiceItem {
   invoice    SupplierInvoice @relation(fields: [invoiceId], references: [id])
   itemId     String
   item       Item            @relation(fields: [itemId], references: [id])
+  uomId      String?
+  uomFactor  Float           @default(1)
   quantity   Float
   unitCost   Float
   discount   Float           @default(0)
@@ -601,6 +605,8 @@ model InvoiceItem {
   invoice   Invoice @relation(fields: [invoiceId], references: [id])
   itemId    String
   item      Item    @relation(fields: [itemId], references: [id])
+  uomId     String?
+  uomFactor Float   @default(1)
   quantity  Float
   unitPrice Float
   discount  Float   @default(0)
@@ -675,6 +681,7 @@ model QuotationLine {
   item        Item          @relation(fields: [itemId], references: [id])
   uomId       String
   uom         UnitOfMeasure @relation(fields: [uomId], references: [id])
+  uomFactor   Float         @default(1)
   qty         Float
   unitPrice   Float
   discount    Float         @default(0)

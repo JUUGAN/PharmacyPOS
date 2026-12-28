@@ -30,6 +30,7 @@ import CashierPage from "@/pages/cashier/CashierPage";
 import DailySales from "@/pages/reports/DailySales";
 import SalesHistory from "@/pages/reports/SalesHistory";
 import PurchasesReport from "@/pages/reports/PurchasesReport";
+import StockLedger from "@/pages/reports/StockLedger";
 import Settings from "@/pages/Settings";
 import DataImport from "@/pages/admin/DataImport";
 
@@ -84,6 +85,7 @@ export default function App() {
                     <Route path="reports/daily" element={<DailySales />} />
                     <Route path="reports/sales" element={<SalesHistory />} />
                     <Route path="reports/purchases" element={<PurchasesReport />} />
+                    <Route path="reports/stock-ledger" element={<StockLedger />} />
                     <Route path="settings" element={<Settings />} />
                     <Route path="admin/import" element={<DataImport />} />
                   </Routes>

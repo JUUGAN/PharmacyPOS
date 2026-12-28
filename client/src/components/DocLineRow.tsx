@@ -15,6 +15,7 @@ export interface DocLine {
   itemName: string;
   uomId: string;
   uomCode: string;
+  uomFactor: number;    // factor relative to base PCS unit
   uomOptions: UomOption[];
   qty: number;
   price: number;        // unitPrice (AR) or unitCost (AP)
@@ -32,7 +33,7 @@ export function emptyDocLine(overrides?: Partial<DocLine>): DocLine {
   return {
     _key: `${Date.now()}-${Math.random()}`,
     itemId: "", itemCode: "", itemName: "",
-    uomId: "", uomCode: "", uomOptions: [],
+    uomId: "", uomCode: "", uomFactor: 1, uomOptions: [],
     qty: 1, price: 0, discount: 0, taxRate: 0,
     available: 0, costPrice: 0,
     ...overrides,
@@ -81,26 +82,26 @@ export function ARLineRow({ lineNum, line, onUpdate, onRemove }: {
         <span className={`text-sm font-medium ${low ? "text-red-500" : "text-gray-600"}`}>{line.available}</span>
         <div className="text-xs text-gray-400">{line.uomCode}</div>
       </td>
-      <td className="px-2 py-2">
+      <td className="px-2 py-2 text-right">
         <input type="number" min="0.001" step="any" value={line.qty}
           onChange={e => onUpdate({ ...line, qty: Math.max(0.001, +e.target.value || 0.001) })}
           className="w-16 border border-gray-200 rounded px-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-teal-400" />
       </td>
       <td className="px-2 py-2">
         <select value={line.uomId}
-          onChange={e => { const o = line.uomOptions.find(x => x.id === e.target.value); if (o) onUpdate({ ...line, uomId: o.id, uomCode: o.code }); }}
-          className="border border-gray-200 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400">
+          onChange={e => { const o = line.uomOptions.find(x => x.id === e.target.value); if (o) onUpdate({ ...line, uomId: o.id, uomCode: o.code, uomFactor: o.factor }); }}
+          className="border border-gray-200 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400 w-full">
           {line.uomOptions.length > 0
             ? line.uomOptions.map(o => <option key={o.id} value={o.id}>{o.code}</option>)
             : <option value={line.uomId}>{line.uomCode || "PCS"}</option>}
         </select>
       </td>
-      <td className="px-2 py-2">
+      <td className="px-2 py-2 text-right">
         <input type="number" min="0" step="any" value={line.price}
           onChange={e => onUpdate({ ...line, price: Math.max(0, +e.target.value || 0) })}
           className="w-24 border border-gray-200 rounded px-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-teal-400" />
       </td>
-      <td className="px-2 py-2">
+      <td className="px-2 py-2 text-right">
         <input type="number" min="0" max="100" step="0.01" value={line.discount}
           onChange={e => onUpdate({ ...line, discount: Math.min(100, Math.max(0, +e.target.value || 0)) })}
           className="w-16 border border-gray-200 rounded px-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-teal-400" />
@@ -126,13 +127,13 @@ export const AR_COLS = (
   <tr>
     <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-center w-8">#</th>
     <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-left">ITEM</th>
-    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-center">AVAILABLE</th>
-    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right">QUANTITY</th>
-    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-left">UOM</th>
-    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right">UNIT PRICE</th>
-    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right">DISC. %</th>
-    <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-right">LINE TOTAL</th>
-    <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-right">MARGIN</th>
+    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-center w-20">AVAILABLE</th>
+    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-20">QUANTITY</th>
+    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-left w-24">UOM</th>
+    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-28">UNIT PRICE</th>
+    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-20">DISC. %</th>
+    <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-right w-28">LINE TOTAL</th>
+    <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-right w-20">MARGIN</th>
     <th className="w-8"></th>
   </tr>
 );
@@ -151,31 +152,31 @@ export function APLineRow({ lineNum, line, onUpdate, onRemove, showBatch = false
         <span className="font-mono text-xs text-teal-700 font-semibold tracking-tight">{line.itemCode}</span>
         <div className="text-sm text-gray-800 leading-tight">{line.itemName}</div>
       </td>
-      <td className="px-2 py-2">
+      <td className="px-2 py-2 text-right">
         <input type="number" min="0.001" step="any" value={line.qty}
           onChange={e => onUpdate({ ...line, qty: Math.max(0.001, +e.target.value || 0.001) })}
           className="w-16 border border-gray-200 rounded px-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-teal-400" />
       </td>
       <td className="px-2 py-2">
         <select value={line.uomId}
-          onChange={e => { const o = line.uomOptions.find(x => x.id === e.target.value); if (o) onUpdate({ ...line, uomId: o.id, uomCode: o.code }); }}
-          className="border border-gray-200 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400">
+          onChange={e => { const o = line.uomOptions.find(x => x.id === e.target.value); if (o) onUpdate({ ...line, uomId: o.id, uomCode: o.code, uomFactor: o.factor }); }}
+          className="border border-gray-200 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400 w-full">
           {line.uomOptions.length > 0
             ? line.uomOptions.map(o => <option key={o.id} value={o.id}>{o.code}</option>)
             : <option value={line.uomId}>{line.uomCode || "PCS"}</option>}
         </select>
       </td>
-      <td className="px-2 py-2">
+      <td className="px-2 py-2 text-right">
         <input type="number" min="0" step="any" value={line.price}
           onChange={e => onUpdate({ ...line, price: Math.max(0, +e.target.value || 0) })}
           className="w-24 border border-gray-200 rounded px-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-teal-400" />
       </td>
-      <td className="px-2 py-2">
+      <td className="px-2 py-2 text-right">
         <input type="number" min="0" max="100" step="0.01" value={line.discount}
           onChange={e => onUpdate({ ...line, discount: Math.min(100, Math.max(0, +e.target.value || 0)) })}
           className="w-16 border border-gray-200 rounded px-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-teal-400" />
       </td>
-      <td className="px-2 py-2">
+      <td className="px-2 py-2 text-right">
         <input type="number" min="0" max="100" step="0.01" value={line.taxRate}
           onChange={e => onUpdate({ ...line, taxRate: Math.min(100, Math.max(0, +e.target.value || 0)) })}
           className="w-16 border border-gray-200 rounded px-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-teal-400" />
@@ -208,14 +209,14 @@ export function AP_COLS(showBatch = false) {
     <tr>
       <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-center w-8">#</th>
       <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-left">ITEM</th>
-      <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right">QUANTITY</th>
-      <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-left">UOM</th>
-      <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right">UNIT COST</th>
-      <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right">DISC. %</th>
-      <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right">TAX %</th>
-      {showBatch && <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-left">BATCH</th>}
-      {showBatch && <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-left">EXPIRY</th>}
-      <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-right">LINE TOTAL</th>
+      <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-20">QUANTITY</th>
+      <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-left w-24">UOM</th>
+      <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-28">UNIT COST</th>
+      <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-20">DISC. %</th>
+      <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-20">TAX %</th>
+      {showBatch && <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-left w-24">BATCH</th>}
+      {showBatch && <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-left w-32">EXPIRY</th>}
+      <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-right w-28">LINE TOTAL</th>
       <th className="w-8"></th>
     </tr>
   );
@@ -268,11 +269,12 @@ export function AddItemRow({ onAdd, forPurchase = false, colSpan = 10 }: {
         .filter(l => l.uomId !== it.uom.id)
         .map(l => ({ id: l.uomId, code: l.uom.code, factor: l.factor })),
     ];
+    const initialFactor = uomOptions.find(o => o.id === baseUom.id)?.factor ?? 1;
     const price = forPurchase ? (it.purchasePrice ?? 0) : (it.sellingPrice ?? 0);
     onAdd({
       _key: `${Date.now()}-${Math.random()}`,
       itemId: it.id, itemCode: it.code, itemName: it.name,
-      uomId: baseUom.id, uomCode: baseUom.code, uomOptions,
+      uomId: baseUom.id, uomCode: baseUom.code, uomFactor: initialFactor, uomOptions,
       qty: 1, price, discount: 0, taxRate: it.taxGroup?.rate ?? 0,
       available: it.stockOnHand ?? 0, costPrice: it.avgCostPrice ?? 0,
     });

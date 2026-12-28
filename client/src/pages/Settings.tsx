@@ -6,16 +6,17 @@ import api from "@/lib/api";
 import { useAuthStore } from "@/stores/authStore";
 import { hasPermission } from "@/lib/permissions";
 import UsersSettings from "./settings/Users";
-import { Building2, Smartphone, Receipt, Users, Info, Store } from "lucide-react";
+import { Building2, Smartphone, Receipt, Users, Info, Store, Package } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const TABS = [
-  { id: "pharmacy", label: "Pharmacy Info", icon: Building2 },
-  { id: "branch",   label: "Branch",         icon: Store },
-  { id: "mpesa",    label: "M-Pesa",         icon: Smartphone },
-  { id: "kra",      label: "KRA / ETR",       icon: Receipt },
-  { id: "users",    label: "Users",           icon: Users },
-  { id: "system",   label: "System",          icon: Info },
+  { id: "pharmacy",  label: "Pharmacy Info", icon: Building2 },
+  { id: "branch",    label: "Branch",        icon: Store },
+  { id: "inventory", label: "Inventory",     icon: Package },
+  { id: "mpesa",     label: "M-Pesa",        icon: Smartphone },
+  { id: "kra",       label: "KRA / ETR",     icon: Receipt },
+  { id: "users",     label: "Users",         icon: Users },
+  { id: "system",    label: "System",        icon: Info },
 ];
 
 function SettingsSection({ keys, title, fields, onSave }: {
@@ -62,6 +63,51 @@ function SystemConfigLock() {
       <p className="font-semibold mb-1">Access Restricted</p>
       <p>This configuration section requires Super Admin access. Contact your system administrator.</p>
     </div>
+  );
+}
+
+const VALUATION_OPTIONS = [
+  { value: "WAVG",      label: "Moving Average (Weighted Avg Cost)", hint: "Recalculates average cost per unit on each receipt. Best for most pharmacies." },
+  { value: "FIFO",      label: "FIFO – First In, First Out",          hint: "Oldest stock is sold first; COGS uses cost of oldest batch." },
+  { value: "LAST_COST", label: "Last Purchase Cost",                  hint: "Cost per unit is always the most recent purchase price." },
+];
+
+function InventorySettings({ onSave }: { onSave: (vals: Record<string, string>) => Promise<void> }) {
+  const { toast } = useToast();
+  const { data: settings = [] } = useQuery<{ key: string; value: string }[]>({
+    queryKey: ["settings"], queryFn: () => api.get("/settings").then(r => r.data).catch(() => []),
+  });
+  const currentMethod = settings.find(s => s.key === "inventory_valuation")?.value ?? "WAVG";
+  const [method, setMethod] = useState(currentMethod);
+  const [saving, setSaving] = useState(false);
+
+  async function handleSave() {
+    setSaving(true);
+    try { await onSave({ inventory_valuation: method }); toast("Inventory settings saved"); }
+    catch (e: any) { toast(e.message, "error"); }
+    finally { setSaving(false); }
+  }
+
+  return (
+    <Card>
+      <CardHeader><CardTitle className="text-sm">Inventory Valuation Method</CardTitle></CardHeader>
+      <CardContent className="space-y-3">
+        <p className="text-xs text-gray-500">Controls how cost of goods is calculated when receiving stock. Applies to Supplier Invoices and Goods Receipts.</p>
+        {VALUATION_OPTIONS.map(opt => (
+          <label key={opt.value} className={cn(
+            "flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors",
+            method === opt.value ? "border-orange-400 bg-orange-50" : "border-gray-200 hover:border-gray-300"
+          )}>
+            <input type="radio" name="valuation" value={opt.value} checked={method === opt.value} onChange={() => setMethod(opt.value)} className="mt-0.5 accent-orange-500" />
+            <div>
+              <div className="text-sm font-medium text-gray-800">{opt.label}</div>
+              <div className="text-xs text-gray-500 mt-0.5">{opt.hint}</div>
+            </div>
+          </label>
+        ))}
+        <Button onClick={handleSave} loading={saving} className="mt-2">Save Inventory Settings</Button>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -132,6 +178,8 @@ export default function Settings() {
           onSave={saveSettings}
         />
       )}
+
+      {tab === "inventory" && <InventorySettings onSave={saveSettings} />}
 
       {tab === "mpesa" && (
         canSystemConfig ? (

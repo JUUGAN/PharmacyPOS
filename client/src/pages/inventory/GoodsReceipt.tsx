@@ -1,10 +1,12 @@
 import { useState, useRef, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Plus, Trash2, Package } from "lucide-react";
+import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
+import { Plus, Trash2, Package, ChevronLeft, X } from "lucide-react";
 import { DatePicker } from "@/components/ui/DatePicker";
 import { Button, Input, Select, Field, useToast, Spinner } from "@/components/ui";
 import api from "@/lib/api";
 import type { Branch } from "@/lib/api";
+import { fmtDate, fmt } from "@/lib/utils";
 
 interface SearchItem {
   id: string; code: string; name: string; uom: { id: string; name: string };
@@ -90,11 +92,24 @@ function emptyLine(): ReceiptLine {
 
 export default function GoodsReceipt() {
   const { toast } = useToast();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [urlParams, setUrlParams] = useSearchParams();
+  const openRef = urlParams.get("open") ?? "";
+  const returnTo: string | undefined = (location.state as any)?.returnTo;
+  const returnLabel: string = (location.state as any)?.returnLabel ?? "Back";
+
   const [branchId, setBranchId] = useState("");
   const [reference, setReference] = useState("");
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState<ReceiptLine[]>([emptyLine()]);
   const [postedRef, setPostedRef] = useState<{ reference: string; lines: ReceiptLine[] } | null>(null);
+
+  const { data: viewDoc, isLoading: viewLoading } = useQuery({
+    queryKey: ["goods-receipt-doc", openRef],
+    queryFn: () => api.get(`/inventory/goods-receipt/${openRef}`).then(r => r.data),
+    enabled: !!openRef,
+  });
 
   const { data: branches = [] } = useQuery<Branch[]>({
     queryKey: ["branches"],
@@ -154,10 +169,48 @@ export default function GoodsReceipt() {
 
   return (
     <div className="space-y-6 max-w-5xl">
-      <div>
-        <h1 className="text-xl font-semibold">Goods Receipt</h1>
-        <p className="text-sm text-muted-foreground mt-0.5">Directly add stock without a purchase order</p>
+      <div className="flex items-start justify-between">
+        <div>
+          <h1 className="text-xl font-semibold">Goods Receipt</h1>
+          <p className="text-sm text-muted-foreground mt-0.5">Directly add stock without a purchase order</p>
+        </div>
+        {returnTo && (
+          <button onClick={() => navigate(returnTo)} className="flex items-center gap-1 text-sm text-teal-600 hover:text-teal-700 font-medium">
+            <ChevronLeft size={15} /> {returnLabel}
+          </button>
+        )}
       </div>
+
+      {/* View receipt dialog */}
+      {openRef && (
+        <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="text-base font-semibold text-gray-800">Receipt — {openRef}</h2>
+              {viewDoc && <p className="text-xs text-gray-500 mt-0.5">{fmtDate(viewDoc.date)} · {viewDoc.warehouse?.name} · {viewDoc.user?.name}</p>}
+            </div>
+            <button onClick={() => setUrlParams({})} className="text-gray-400 hover:text-gray-600"><X size={18} /></button>
+          </div>
+          {viewLoading && <div className="flex justify-center py-6"><Spinner className="h-6 w-6" /></div>}
+          {viewDoc && (
+            <table className="w-full text-sm">
+              <thead><tr className="bg-gray-50 border-b"><th className="text-left px-3 py-2 text-xs text-gray-500 font-medium">Item</th><th className="text-right px-3 py-2 text-xs text-gray-500 font-medium">Batch</th><th className="text-right px-3 py-2 text-xs text-gray-500 font-medium">Qty (PCS)</th><th className="text-right px-3 py-2 text-xs text-gray-500 font-medium">Unit Cost</th><th className="text-right px-3 py-2 text-xs text-gray-500 font-medium">Line Total</th></tr></thead>
+              <tbody>
+                {viewDoc.lines.map((l: any) => (
+                  <tr key={l.id} className="border-t hover:bg-gray-50">
+                    <td className="px-3 py-2"><div className="font-medium text-gray-800">{l.item?.name}</div><div className="text-xs text-gray-400">{l.item?.code}</div></td>
+                    <td className="px-3 py-2 text-right font-mono text-xs text-gray-500">{l.batchNo ?? "—"}</td>
+                    <td className="px-3 py-2 text-right font-semibold text-emerald-700">{l.quantity.toLocaleString("en-KE", { maximumFractionDigits: 3 })}</td>
+                    <td className="px-3 py-2 text-right text-gray-600">{l.costPrice != null ? fmt(l.costPrice) : "—"}</td>
+                    <td className="px-3 py-2 text-right font-semibold text-gray-800">{l.costPrice != null ? fmt(l.quantity * l.costPrice) : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot><tr className="border-t-2 border-gray-200"><td colSpan={4} className="px-3 py-2 text-right text-sm font-semibold text-gray-700">Total</td><td className="px-3 py-2 text-right font-bold text-gray-900">{fmt(viewDoc.lines.reduce((s: number, l: any) => s + (l.quantity * (l.costPrice ?? 0)), 0))}</td></tr></tfoot>
+            </table>
+          )}
+        </div>
+      )}
 
       {/* Posted summary */}
       {postedRef && (

@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
+import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, CheckCircle, Truck, Trash2, FileText } from "lucide-react";
+import { Plus, CheckCircle, Truck, Trash2, FileText, ChevronLeft } from "lucide-react";
 import { DatePicker } from "../../components/ui/DatePicker";
 import { Button, Input, Select, Field, Dialog, Table, TableHeader, TableBody, TableRow, TableHead, TableCell, Badge, EmptyState, Spinner, useToast } from "@/components/ui";
 import api from "@/lib/api";
@@ -225,8 +226,8 @@ function GRNDetail({ grnId, onClose }: { grnId: string; onClose: () => void }) {
         <div><span className="text-muted-foreground">Entered by:</span> <span className="font-medium">{grn.createdBy?.name ?? "—"}</span></div>
         <div><span className="text-muted-foreground">Posted by:</span> <span className="font-medium">{grn.postedBy?.name ?? "—"}</span></div>
       </div>
-      <div className="rounded-lg border overflow-hidden">
-        <Table>
+      <div className="rounded-lg border overflow-x-auto">
+        <Table className="min-w-[600px]">
           <TableHeader><TableRow>
             <TableHead>Item</TableHead><TableHead>UoM</TableHead><TableHead>Qty</TableHead>
             <TableHead>Cost</TableHead><TableHead>Batch</TableHead><TableHead>Expiry</TableHead>
@@ -252,8 +253,16 @@ function GRNDetail({ grnId, onClose }: { grnId: string; onClose: () => void }) {
 }
 
 export default function GRNList() {
+  const [searchParams] = useSearchParams();
+  const openParam = searchParams.get("open") ?? "";
+  const navigate = useNavigate();
+  const location = useLocation();
+  const returnTo: string | undefined = (location.state as any)?.returnTo;
+  const returnLabel: string = (location.state as any)?.returnLabel ?? "Items";
   const [openForm, setOpenForm] = useState(false);
   const [viewGrnId, setViewGrnId] = useState<string | null>(null);
+  const [search, setSearch] = useState(() => openParam || "");
+  const [autoOpened, setAutoOpened] = useState(false);
   const { toast } = useToast();
   const qc = useQueryClient();
 
@@ -261,6 +270,14 @@ export default function GRNList() {
     queryKey: ["grn"],
     queryFn: () => api.get("/inventory/grn").then(r => r.data),
   });
+
+  const filtered = search
+    ? grns.filter((g: any) => g.grnNo?.toLowerCase().includes(search.toLowerCase()) || g.supplier?.name?.toLowerCase().includes(search.toLowerCase()))
+    : grns;
+
+  useEffect(() => {
+    if (openParam && !autoOpened && filtered.length === 1) { setViewGrnId(filtered[0].id); setAutoOpened(true); }
+  }, [openParam, filtered, autoOpened]);
 
   const postMut = useMutation({
     mutationFn: (id: string) => api.post(`/inventory/grn/${id}/post`),
@@ -272,15 +289,21 @@ export default function GRNList() {
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
+      {returnTo && (
+        <button onClick={() => navigate(returnTo)} className="flex items-center gap-1 text-sm text-teal-600 hover:text-teal-700 font-medium">
+          <ChevronLeft size={15} /> Back to {returnLabel}
+        </button>
+      )}
+      <div className="flex items-center gap-3 justify-between">
+        <Input placeholder="Search GRN no. or supplier…" value={search} onChange={e => setSearch(e.target.value)} className="max-w-xs" />
         <Button size="sm" onClick={() => setOpenForm(true)}><Plus className="h-4 w-4" />New GRN</Button>
       </div>
 
       {isLoading ? (
         <div className="flex justify-center py-16"><Spinner className="h-8 w-8" /></div>
       ) : (
-        <div className="rounded-xl border bg-white overflow-hidden">
-          <Table>
+        <div className="rounded-xl border bg-white overflow-x-auto">
+          <Table className="min-w-[600px]">
             <TableHeader>
               <TableRow>
                 <TableHead>GRN No.</TableHead><TableHead>Date</TableHead>
@@ -291,10 +314,10 @@ export default function GRNList() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {!grns.length && (
+              {!filtered.length && (
                 <TableRow><TableCell colSpan={10}><EmptyState title="No GRNs yet" icon={Truck} description="Create a goods received note to record stock arrivals" /></TableCell></TableRow>
               )}
-              {grns.map((g: any) => (
+              {filtered.map((g: any) => (
                 <TableRow key={g.id}>
                   <TableCell className="font-mono text-sm">{g.grnNo}</TableCell>
                   <TableCell>{fmtDate(g.date)}</TableCell>

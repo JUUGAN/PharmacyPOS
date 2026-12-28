@@ -6,6 +6,8 @@ const router = Router();
 
 const POItemSchema = z.object({
   itemId: z.string(),
+  uomId: z.string().optional(),
+  uomFactor: z.number().min(0.0001).default(1),
   quantity: z.number().positive(),
   unitCost: z.number().min(0),
 });
@@ -62,7 +64,7 @@ router.post("/", async (req, res) => {
       poNo, supplierId: data.supplierId, branchId: data.branchId,
       expectedDate: data.expectedDate ? new Date(data.expectedDate) : undefined,
       notes: data.notes,
-      items: { create: data.items.map(i => ({ itemId: i.itemId, quantity: i.quantity, unitCost: i.unitCost })) },
+      items: { create: data.items.map(i => ({ itemId: i.itemId, uomId: i.uomId, uomFactor: i.uomFactor ?? 1, quantity: i.quantity, unitCost: i.unitCost })) },
     },
     include: { supplier: true, branch: true, items: { include: { item: true } } },
   });
@@ -83,7 +85,7 @@ router.put("/:id", async (req, res) => {
       supplierId: data.supplierId, branchId: data.branchId,
       expectedDate: data.expectedDate ? new Date(data.expectedDate) : undefined,
       notes: data.notes,
-      items: { create: data.items.map(i => ({ itemId: i.itemId, quantity: i.quantity, unitCost: i.unitCost })) },
+      items: { create: data.items.map(i => ({ itemId: i.itemId, uomId: i.uomId, uomFactor: i.uomFactor ?? 1, quantity: i.quantity, unitCost: i.unitCost })) },
     },
     include: { supplier: true, branch: true, items: { include: { item: true } } },
   });

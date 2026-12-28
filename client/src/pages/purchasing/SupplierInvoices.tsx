@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useSearchParams, useNavigate } from "react-router-dom";
+import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import { DateRangeFilter } from "../../components/DateRangeFilter";
 import { Plus, Eye, CheckCircle, FileText, ChevronLeft } from "lucide-react";
 import { DatePicker } from "../../components/ui/DatePicker";
@@ -74,7 +74,7 @@ function SIEditor({ onClose, initialPoId }: { onClose: () => void; initialPoId?:
     setLines((pd.items ?? []).map((it: any) => ({
       _key: `${it.itemId}-${Math.random()}`,
       itemId: it.itemId, itemCode: it.item?.code ?? "", itemName: it.item?.name ?? "",
-      uomId: it.uomId ?? "", uomCode: it.item?.uom?.code ?? "PCS", uomOptions: [],
+      uomId: it.uomId ?? "", uomCode: it.item?.uom?.code ?? "PCS", uomFactor: it.uomFactor ?? 1, uomOptions: [],
       qty: it.quantity, price: it.unitCost, discount: 0, taxRate: 16,
       available: 0, costPrice: 0, batchNo: "", expiryDate: "",
     })));
@@ -99,7 +99,7 @@ function SIEditor({ onClose, initialPoId }: { onClose: () => void; initialPoId?:
       supplierId, branchId,
       poId: poId || undefined, date, dueDate: dueDate || undefined, notes: notes || undefined,
       items: valid.map(l => ({
-        itemId: l.itemId, uomId: l.uomId || undefined, quantity: l.qty, unitCost: l.price,
+        itemId: l.itemId, uomId: l.uomId || undefined, uomFactor: l.uomFactor ?? 1, quantity: l.qty, unitCost: l.price,
         discount: l.discount, taxRate: l.taxRate,
         batchNo: l.batchNo || undefined, expiryDate: l.expiryDate || undefined,
       })),
@@ -197,8 +197,8 @@ function SIEditor({ onClose, initialPoId }: { onClose: () => void; initialPoId?:
 
       {/* Lines */}
       <div className="flex-1 px-6 py-4">
-        <div className="border border-gray-200 rounded overflow-hidden">
-          <table className="w-full text-sm">
+        <div className="border border-gray-200 rounded overflow-x-auto">
+          <table className="w-full min-w-[900px] text-sm">
             <thead className="bg-gray-50 border-b border-gray-200">
               <tr>
                 <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-center w-8">#</th>
@@ -340,6 +340,10 @@ export default function SupplierInvoices() {
   const [searchParams] = useSearchParams();
   const initialPoId = searchParams.get("poId") ?? undefined;
   const openParam = searchParams.get("open") ?? "";
+  const navigate = useNavigate();
+  const location = useLocation();
+  const returnTo: string | undefined = (location.state as any)?.returnTo;
+  const returnLabel: string = (location.state as any)?.returnLabel ?? "Items";
   const qc = useQueryClient();
 
   const [status, setStatus] = useState("ALL");
@@ -386,6 +390,11 @@ export default function SupplierInvoices() {
 
   return (
     <div className="p-6">
+      {returnTo && (
+        <button onClick={() => navigate(returnTo)} className="flex items-center gap-1 text-sm text-orange-600 hover:text-orange-700 font-medium mb-3">
+          <ChevronLeft size={15} /> Back to {returnLabel}
+        </button>
+      )}
       <div className="flex items-center justify-between mb-5">
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Supplier Invoices</h1>
