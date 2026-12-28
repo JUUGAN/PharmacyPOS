@@ -273,7 +273,7 @@ function QuotDialog({ open, onClose, existing }: { open: boolean; onClose: () =>
     } else {
       reset({ customerId: "", branchId: branches?.[0]?.id ?? "", validUntil: "", notes: "", lines: [{ itemId: "", _item: undefined, uomId: "", qty: 1, unitPrice: 0, discount: 0, taxRate: 0 }] });
     }
-  }, [open, existing]);
+  }, [open, existing, branches?.[0]?.id]);
 
   const save = useMutation({
     mutationFn: (body: any) => existing ? api.put(`/quotations/${existing.id}`, body) : api.post("/quotations", body),
@@ -282,7 +282,7 @@ function QuotDialog({ open, onClose, existing }: { open: boolean; onClose: () =>
 
   function onSubmit(vals: FormValues) {
     const validLines = vals.lines.filter(l => l.itemId);
-    if (validLines.length === 0) return;
+    if (validLines.length === 0) { save.reset(); return; }
     save.mutate({
       customerId: vals.customerId || undefined,
       branchId: vals.branchId,
