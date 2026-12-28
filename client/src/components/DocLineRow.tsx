@@ -44,8 +44,9 @@ export function computeLine(l: DocLine): { lineTotal: number; margin: number } {
   const gross = l.qty * l.price;
   const discAmt = gross * (l.discount / 100);
   const lineTotal = +(gross - discAmt).toFixed(2);
-  const margin = l.price > 0 && l.costPrice > 0
-    ? +((l.price - l.costPrice) / l.price * 100).toFixed(1)
+  const costPerUom = l.costPrice * l.uomFactor;
+  const margin = l.price > 0 && costPerUom > 0
+    ? +((l.price - costPerUom) / l.price * 100).toFixed(1)
     : 0;
   return { lineTotal, margin };
 }
@@ -69,7 +70,8 @@ export function ARLineRow({ lineNum, line, onUpdate, onRemove }: {
   lineNum: number; line: DocLine; onUpdate: (l: DocLine) => void; onRemove: () => void;
 }) {
   const { lineTotal, margin } = computeLine(line);
-  const low = line.available < line.qty && line.qty > 0;
+  const availableInUom = line.uomFactor > 1 ? +(line.available / line.uomFactor).toFixed(2) : line.available;
+  const low = availableInUom < line.qty && line.qty > 0;
 
   return (
     <tr className="border-b border-gray-100 hover:bg-gray-50/60 group">
@@ -79,7 +81,7 @@ export function ARLineRow({ lineNum, line, onUpdate, onRemove }: {
         <div className="text-sm text-gray-800 leading-tight">{line.itemName}</div>
       </td>
       <td className="px-2 py-2 text-center whitespace-nowrap">
-        <span className={`text-sm font-medium ${low ? "text-red-500" : "text-gray-600"}`}>{line.available}</span>
+        <span className={`text-sm font-medium ${low ? "text-red-500" : "text-gray-600"}`}>{availableInUom}</span>
         <div className="text-xs text-gray-400">{line.uomCode}</div>
       </td>
       <td className="px-2 py-2 text-right">
@@ -89,7 +91,13 @@ export function ARLineRow({ lineNum, line, onUpdate, onRemove }: {
       </td>
       <td className="px-2 py-2">
         <select value={line.uomId}
-          onChange={e => { const o = line.uomOptions.find(x => x.id === e.target.value); if (o) onUpdate({ ...line, uomId: o.id, uomCode: o.code, uomFactor: o.factor }); }}
+          onChange={e => {
+            const o = line.uomOptions.find(x => x.id === e.target.value);
+            if (o) {
+              const priceFactor = line.uomFactor > 0 ? o.factor / line.uomFactor : o.factor;
+              onUpdate({ ...line, uomId: o.id, uomCode: o.code, uomFactor: o.factor, price: +(line.price * priceFactor).toFixed(2) });
+            }
+          }}
           className="border border-gray-200 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400 w-full">
           {line.uomOptions.length > 0
             ? line.uomOptions.map(o => <option key={o.id} value={o.id}>{o.code}</option>)
@@ -159,7 +167,13 @@ export function APLineRow({ lineNum, line, onUpdate, onRemove, showBatch = false
       </td>
       <td className="px-2 py-2">
         <select value={line.uomId}
-          onChange={e => { const o = line.uomOptions.find(x => x.id === e.target.value); if (o) onUpdate({ ...line, uomId: o.id, uomCode: o.code, uomFactor: o.factor }); }}
+          onChange={e => {
+            const o = line.uomOptions.find(x => x.id === e.target.value);
+            if (o) {
+              const priceFactor = line.uomFactor > 0 ? o.factor / line.uomFactor : o.factor;
+              onUpdate({ ...line, uomId: o.id, uomCode: o.code, uomFactor: o.factor, price: +(line.price * priceFactor).toFixed(2) });
+            }
+          }}
           className="border border-gray-200 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400 w-full">
           {line.uomOptions.length > 0
             ? line.uomOptions.map(o => <option key={o.id} value={o.id}>{o.code}</option>)
@@ -270,7 +284,8 @@ export function AddItemRow({ onAdd, forPurchase = false, colSpan = 10 }: {
         .map(l => ({ id: l.uomId, code: l.uom.code, factor: l.factor })),
     ];
     const initialFactor = uomOptions.find(o => o.id === baseUom.id)?.factor ?? 1;
-    const price = forPurchase ? (it.purchasePrice ?? 0) : (it.sellingPrice ?? 0);
+    const basePrice = forPurchase ? (it.purchasePrice ?? 0) : (it.sellingPrice ?? 0);
+    const price = +(basePrice * initialFactor).toFixed(2);
     onAdd({
       _key: `${Date.now()}-${Math.random()}`,
       itemId: it.id, itemCode: it.code, itemName: it.name,

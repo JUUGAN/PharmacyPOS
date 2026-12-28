@@ -97,31 +97,38 @@ router.get("/open-invoices", async (req, res) => {
   res.json(invoices);
 });
 
-// Collect payment on a posted invoice (admin only enforced on client)
+const PAYMENT_METHODS = ["CASH", "MPESA", "CARD", "BANK", "INSURANCE", "CREDIT", "CHEQUE"] as const;
+
+// Collect payment(s) on a posted invoice — supports split payment across multiple methods
 router.post("/invoices/:id/collect", async (req, res) => {
   const data = z.object({
-    method: z.enum(["CASH", "MPESA", "CARD", "BANK", "INSURANCE", "CREDIT", "CHEQUE"]),
-    amount: z.number().positive(),
-    reference: z.string().optional(),
+    payments: z.array(z.object({
+      method: z.enum(PAYMENT_METHODS),
+      amount: z.number().positive(),
+      reference: z.string().optional(),
+    })).min(1),
   }).parse(req.body);
 
   const invoice = await prisma.invoice.findUniqueOrThrow({ where: { id: req.params.id } });
-  const newPaid = invoice.paid + data.amount;
+  const totalCollected = data.payments.reduce((s, p) => s + p.amount, 0);
+  const newPaid = invoice.paid + totalCollected;
   const newBalance = invoice.total - newPaid;
   const paymentStatus = newPaid >= invoice.total ? "PAID" : newPaid > 0 ? "PARTIAL" : "UNPAID";
 
   const result = await prisma.$transaction(async tx => {
-    const payCount = await tx.payment.count();
-    await tx.payment.create({
-      data: {
-        paymentNo: `PAY-${String(payCount + 1).padStart(7, "0")}`,
-        invoiceId: invoice.id,
-        customerId: invoice.customerId,
-        method: data.method,
-        amount: data.amount,
-        mpesaRef: data.reference,
-      },
-    });
+    for (const p of data.payments) {
+      const payCount = await tx.payment.count();
+      await tx.payment.create({
+        data: {
+          paymentNo: `PAY-${String(payCount + 1).padStart(7, "0")}`,
+          invoiceId: invoice.id,
+          customerId: invoice.customerId,
+          method: p.method,
+          amount: p.amount,
+          mpesaRef: p.reference,
+        },
+      });
+    }
     return tx.invoice.update({
       where: { id: invoice.id },
       data: { paid: newPaid, balance: newBalance, paymentStatus },

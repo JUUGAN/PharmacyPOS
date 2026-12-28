@@ -179,8 +179,9 @@ router.post("/", async (req, res) => {
   const nameMap = Object.fromEntries(itemNames.map(i => [i.id, i.name]));
   for (const item of data.items) {
     const avgCost = costMap[item.itemId] ?? 0;
-    if (avgCost > 0 && item.unitPrice < avgCost * 0.999) {
-      res.status(400).json({ error: `Price for "${nameMap[item.itemId] ?? item.itemId}" (KES ${item.unitPrice.toFixed(2)}) is below cost (KES ${avgCost.toFixed(2)})` });
+    const unitPricePerBase = item.unitPrice / (item.uomFactor ?? 1);
+    if (avgCost > 0 && unitPricePerBase < avgCost * 0.999) {
+      res.status(400).json({ error: `Price for "${nameMap[item.itemId] ?? item.itemId}" (KES ${item.unitPrice.toFixed(2)}) is below cost (KES ${(avgCost * (item.uomFactor ?? 1)).toFixed(2)})` });
       return;
     }
   }
@@ -362,15 +363,16 @@ router.post("/:id/void", async (req, res) => {
     const wh = await tx.warehouse.findFirst({ where: { branchId: invoice.branchId, isDefault: true } });
     if (wh) {
       for (const line of invoice.items) {
+        const baseQty = line.quantity * (line.uomFactor ?? 1);
         // Return stock to a "VOID-RET" batch so it re-enters stock
         const existing = await tx.stockBatch.findFirst({ where: { itemId: line.itemId, warehouseId: wh.id, batchNo: "VOID-RET" } });
         if (existing) {
-          await tx.stockBatch.update({ where: { id: existing.id }, data: { quantity: { increment: line.quantity } } });
+          await tx.stockBatch.update({ where: { id: existing.id }, data: { quantity: { increment: baseQty } } });
         } else {
-          await tx.stockBatch.create({ data: { batchNo: "VOID-RET", itemId: line.itemId, warehouseId: wh.id, quantity: line.quantity, costPrice: 0 } });
+          await tx.stockBatch.create({ data: { batchNo: "VOID-RET", itemId: line.itemId, warehouseId: wh.id, quantity: baseQty, costPrice: 0 } });
         }
         await tx.stockMovement.create({
-          data: { type: "VOID", itemId: line.itemId, warehouseId: wh.id, quantity: line.quantity, reference: invoice.invoiceNo, notes: `Void: ${reason ?? ""}`, userId },
+          data: { type: "VOID", itemId: line.itemId, warehouseId: wh.id, quantity: baseQty, reference: invoice.invoiceNo, notes: `Void: ${reason ?? ""}`, userId },
         });
       }
     }

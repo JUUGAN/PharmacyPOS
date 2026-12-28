@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
-import { Plus, X, LogIn, LogOut, Trash2, TrendingUp, TrendingDown, AlertCircle, DollarSign } from "lucide-react";
+import { Plus, X, LogIn, LogOut, Trash2, TrendingUp, TrendingDown, AlertCircle, DollarSign, ChevronRight } from "lucide-react";
 import { DateRangeFilter } from "../../components/DateRangeFilter";
 import api from "../../lib/api";
 import { useAuthStore } from "../../stores/authStore";
@@ -49,49 +49,123 @@ function SummaryCard({ label, amount, color, icon }: { label: string; amount: nu
   );
 }
 
-// ─── Payment Collection Dialog ────────────────────────────────────────────────
+// ─── Payment Collection Dialog (split payment) ────────────────────────────────
+
+const PAY_METHODS = ["CASH", "MPESA", "CARD", "BANK", "INSURANCE", "CREDIT", "CHEQUE"] as const;
+
+interface PayRow { method: string; amount: string; reference: string; }
 
 function CollectDialog({ invoice, onClose }: { invoice: OpenInvoice; onClose: () => void }) {
   const qc = useQueryClient();
-  const { register, handleSubmit, watch } = useForm({ defaultValues: { method: "CASH", amount: invoice.balance.toFixed(2), reference: "" } });
-  const amount = parseFloat(watch("amount") || "0");
+  const [rows, setRows] = useState<PayRow[]>([{ method: "CASH", amount: invoice.balance.toFixed(2), reference: "" }]);
+
+  const totalEntered = rows.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
+  const remaining = +(invoice.balance - totalEntered).toFixed(2);
+  const change = remaining < 0 ? +Math.abs(remaining).toFixed(2) : 0;
 
   const collect = useMutation({
-    mutationFn: (body: any) => api.post(`/cashier/invoices/${invoice.id}/collect`, { ...body, amount: Number(body.amount) }),
+    mutationFn: (payments: { method: string; amount: number; reference?: string }[]) =>
+      api.post(`/cashier/invoices/${invoice.id}/collect`, { payments }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["cashier-open-invoices"] }); onClose(); },
   });
 
+  function updateRow(i: number, patch: Partial<PayRow>) {
+    setRows(prev => prev.map((r, idx) => idx === i ? { ...r, ...patch } : r));
+  }
+
+  function addRow() {
+    const rem = Math.max(0, remaining);
+    setRows(prev => [...prev, { method: "CASH", amount: rem > 0 ? rem.toFixed(2) : "", reference: "" }]);
+  }
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const payments = rows
+      .map(r => ({ method: r.method, amount: parseFloat(r.amount) || 0, reference: r.reference || undefined }))
+      .filter(p => p.amount > 0);
+    if (!payments.length) return;
+    collect.mutate(payments);
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-sm mx-4">
+      <div className="bg-white rounded-xl shadow-2xl w-full max-w-md mx-4">
         <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
           <div>
             <h2 className="font-semibold text-gray-800">Collect Payment</h2>
-            <p className="text-xs text-gray-500">{invoice.invoiceNo} · Balance KSh {invoice.balance.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</p>
+            <p className="text-xs text-gray-500">{invoice.invoiceNo} · {invoice.customer?.name ?? "Walk-in"} · Balance KSh {invoice.balance.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</p>
           </div>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={18} /></button>
         </div>
-        <form onSubmit={handleSubmit(d => collect.mutate(d))} className="p-5 space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Payment Method</label>
-            <select className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400" {...register("method", { required: true })}>
-              {["CASH", "MPESA", "CARD", "BANK", "INSURANCE", "CREDIT"].map(m => <option key={m} value={m}>{m}</option>)}
-            </select>
+
+        <form onSubmit={handleSubmit} className="p-5 space-y-3">
+          {/* Payment rows */}
+          <div className="space-y-2">
+            {rows.map((row, i) => (
+              <div key={i} className="flex gap-2 items-center">
+                <select
+                  value={row.method}
+                  onChange={e => updateRow(i, { method: e.target.value })}
+                  className="border border-gray-200 rounded-lg px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400 w-28 shrink-0">
+                  {PAY_METHODS.map(m => <option key={m} value={m}>{m}</option>)}
+                </select>
+                <input
+                  type="number" min="0.01" step="any" placeholder="Amount"
+                  value={row.amount}
+                  onChange={e => updateRow(i, { amount: e.target.value })}
+                  className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400 w-32 text-right shrink-0" />
+                <input
+                  placeholder="Ref / M-Pesa code"
+                  value={row.reference}
+                  onChange={e => updateRow(i, { reference: e.target.value })}
+                  className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400 flex-1 min-w-0" />
+                {rows.length > 1 && (
+                  <button type="button" onClick={() => setRows(prev => prev.filter((_, idx) => idx !== i))}
+                    className="text-gray-300 hover:text-red-500 shrink-0"><Trash2 size={15} /></button>
+                )}
+              </div>
+            ))}
           </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Amount (KSh) *</label>
-            <input type="number" min="0.01" step="any" max={invoice.balance} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400" {...register("amount", { required: true })} />
-            {amount > invoice.balance && <p className="text-xs text-amber-600 mt-1">Amount exceeds balance</p>}
+
+          {/* Add method */}
+          <button type="button" onClick={addRow}
+            className="flex items-center gap-1 text-xs text-teal-600 hover:text-teal-800 font-medium">
+            <Plus size={12} /> Add payment method
+          </button>
+
+          {/* Summary */}
+          <div className="bg-gray-50 rounded-lg p-3 space-y-1 text-sm">
+            <div className="flex justify-between text-gray-600">
+              <span>Balance due</span>
+              <span className="font-semibold">KSh {invoice.balance.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</span>
+            </div>
+            <div className="flex justify-between text-gray-600">
+              <span>Total entered</span>
+              <span className={`font-semibold ${totalEntered < invoice.balance ? "text-red-500" : "text-green-600"}`}>
+                KSh {totalEntered.toLocaleString("en-KE", { minimumFractionDigits: 2 })}
+              </span>
+            </div>
+            {remaining > 0 && (
+              <div className="flex justify-between text-red-600 font-medium border-t border-gray-200 pt-1">
+                <span>Still remaining</span>
+                <span>KSh {remaining.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</span>
+              </div>
+            )}
+            {change > 0 && (
+              <div className="flex justify-between text-amber-600 font-medium border-t border-gray-200 pt-1">
+                <span>Change to give</span>
+                <span>KSh {change.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</span>
+              </div>
+            )}
           </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Reference / M-Pesa Code</label>
-            <input className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400" placeholder="Optional" {...register("reference")} />
-          </div>
+
           {collect.isError && <p className="text-red-500 text-sm">{(collect.error as any)?.response?.data?.error ?? "Error"}</p>}
-          <div className="flex justify-end gap-3">
+
+          <div className="flex justify-end gap-3 pt-1">
             <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50">Cancel</button>
-            <button type="submit" disabled={collect.isPending} className="px-5 py-2 rounded-lg bg-teal-600 text-white text-sm font-medium hover:bg-teal-700 disabled:opacity-50">
-              {collect.isPending ? "Processing…" : "Collect"}
+            <button type="submit" disabled={collect.isPending || totalEntered < invoice.balance * 0.999}
+              className="flex items-center gap-2 px-5 py-2 rounded-lg bg-teal-600 text-white text-sm font-medium hover:bg-teal-700 disabled:opacity-50">
+              {collect.isPending ? "Processing…" : <><ChevronRight size={14} /> Collect Payment</>}
             </button>
           </div>
         </form>

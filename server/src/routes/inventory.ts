@@ -274,7 +274,9 @@ router.post("/goods-receipt", async (req, res) => {
 
   await prisma.$transaction(async (tx) => {
     for (const item of data.items) {
-      const baseQty = item.quantity * (item.uomFactor ?? 1);
+      const factor = item.uomFactor ?? 1;
+      const baseQty = item.quantity * factor;
+      const costPerBase = factor > 1 ? item.unitCost / factor : item.unitCost;
       if (item.batchNo) {
         const existing = await tx.stockBatch.findFirst({
           where: { batchNo: item.batchNo, itemId: item.itemId, warehouseId: warehouse.id },
@@ -282,7 +284,7 @@ router.post("/goods-receipt", async (req, res) => {
         if (existing) {
           await tx.stockBatch.update({
             where: { id: existing.id },
-            data: { quantity: existing.quantity + baseQty, costPrice: item.unitCost },
+            data: { quantity: existing.quantity + baseQty, costPrice: costPerBase },
           });
         } else {
           await tx.stockBatch.create({
@@ -291,7 +293,7 @@ router.post("/goods-receipt", async (req, res) => {
               itemId: item.itemId,
               warehouseId: warehouse.id,
               quantity: baseQty,
-              costPrice: item.unitCost,
+              costPrice: costPerBase,
               expiryDate: item.expiryDate ? new Date(item.expiryDate) : undefined,
               mfgDate: item.mfgDate ? new Date(item.mfgDate) : undefined,
             },
@@ -305,7 +307,7 @@ router.post("/goods-receipt", async (req, res) => {
         if (noBatch) {
           await tx.stockBatch.update({
             where: { id: noBatch.id },
-            data: { quantity: noBatch.quantity + baseQty, costPrice: item.unitCost },
+            data: { quantity: noBatch.quantity + baseQty, costPrice: costPerBase },
           });
         } else {
           await tx.stockBatch.create({
@@ -314,7 +316,7 @@ router.post("/goods-receipt", async (req, res) => {
               itemId: item.itemId,
               warehouseId: warehouse.id,
               quantity: baseQty,
-              costPrice: item.unitCost,
+              costPrice: costPerBase,
             },
           });
         }
@@ -328,7 +330,7 @@ router.post("/goods-receipt", async (req, res) => {
           userId,
           reference: ref,
           batchNo: item.batchNo || "NOBATCH",
-          costPrice: item.unitCost,
+          costPrice: costPerBase,
         },
       });
     }

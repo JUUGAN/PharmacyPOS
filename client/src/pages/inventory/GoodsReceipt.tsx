@@ -165,7 +165,7 @@ export default function GoodsReceipt() {
     });
   }
 
-  const total = lines.reduce((s, l) => s + l.quantity * l.uomFactor * l.unitCost, 0);
+  const total = lines.reduce((s, l) => s + l.quantity * l.unitCost, 0);
 
   return (
     <div className="space-y-6 max-w-5xl">
@@ -226,7 +226,7 @@ export default function GoodsReceipt() {
             {postedRef.lines.map((l, i) => (
               <div key={i} className="flex justify-between py-1">
                 <span>{l.itemName} — {l.uomLabel}</span>
-                <span>Qty {l.quantity} · KES {(l.quantity * l.uomFactor * l.unitCost).toFixed(2)}</span>
+                <span>Qty {l.quantity} · KES {(l.quantity * l.unitCost).toFixed(2)}</span>
               </div>
             ))}
           </div>
@@ -284,7 +284,12 @@ export default function GoodsReceipt() {
                   {/* UoM selector */}
                   <div className="col-span-2">
                     {(() => { const opts = line.uomOptions.length > 0 ? line.uomOptions : DEFAULT_UOMS; return (
-                      <Select value={line.uomFactor} onChange={e => { const f = Number(e.target.value); const opt = opts.find(o => o.factor === f); updateLine(i, { uomFactor: f, uomLabel: opt?.label ?? "" }); }}>
+                      <Select value={line.uomFactor} onChange={e => {
+                        const f = Number(e.target.value);
+                        const opt = opts.find(o => o.factor === f);
+                        const priceFactor = line.uomFactor > 0 ? f / line.uomFactor : f;
+                        updateLine(i, { uomFactor: f, uomLabel: opt?.label ?? "", unitCost: +(line.unitCost * priceFactor).toFixed(2) });
+                      }}>
                         {opts.map(o => <option key={o.factor} value={o.factor}>{o.label}</option>)}
                       </Select>
                     ); })()}
@@ -305,7 +310,7 @@ export default function GoodsReceipt() {
                     />
                   </div>
                   <div className="col-span-1 text-right text-sm font-medium text-muted-foreground">
-                    {(line.quantity * line.uomFactor * line.unitCost).toLocaleString("en-KE", { minimumFractionDigits: 2 })}
+                    {(line.quantity * line.unitCost).toLocaleString("en-KE", { minimumFractionDigits: 2 })}
                   </div>
                   <div className="col-span-1 flex justify-end">
                     {lines.length > 1 && (
