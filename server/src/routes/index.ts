@@ -16,6 +16,7 @@ import mpesa from "./mpesa";
 import etr from "./etr";
 import supplierInvoices from "./supplierInvoices";
 import reports from "./reports";
+import assets from "./assets";
 import creditMemos from "./creditMemos";
 import dataImport from "./dataImport";
 import prisma from "../lib/prisma";
@@ -61,6 +62,7 @@ router.use("/mpesa", mpesa);
 router.use("/etr", etr);
 router.use("/supplier-invoices", supplierInvoices);
 router.use("/reports", reports);
+router.use("/assets", assets);
 router.use("/credit-memos", creditMemos);
 router.use("/import", dataImport);
 

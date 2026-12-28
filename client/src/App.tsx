@@ -35,6 +35,8 @@ import StockValuation from "@/pages/reports/StockValuation";
 import StockAging from "@/pages/reports/StockAging";
 import BatchDetails from "@/pages/reports/BatchDetails";
 import StockAudit from "@/pages/reports/StockAudit";
+import GeneralLedger from "@/pages/reports/GeneralLedger";
+import AssetRegister from "@/pages/reports/AssetRegister";
 import Settings from "@/pages/Settings";
 import DataImport from "@/pages/admin/DataImport";
 
@@ -94,6 +96,8 @@ export default function App() {
                     <Route path="reports/stock-aging" element={<StockAging />} />
                     <Route path="reports/batch-details" element={<BatchDetails />} />
                     <Route path="reports/stock-audit" element={<StockAudit />} />
+                    <Route path="reports/general-ledger" element={<GeneralLedger />} />
+                    <Route path="reports/asset-register" element={<AssetRegister />} />
                     <Route path="settings" element={<Settings />} />
                     <Route path="admin/import" element={<DataImport />} />
                   </Routes>

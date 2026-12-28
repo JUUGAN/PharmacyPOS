@@ -6,7 +6,7 @@ import api from "@/lib/api";
 import { useAuthStore } from "@/stores/authStore";
 import { hasPermission } from "@/lib/permissions";
 import UsersSettings from "./settings/Users";
-import { Building2, Smartphone, Receipt, Users, Info, Store, Package } from "lucide-react";
+import { Building2, Smartphone, Receipt, Users, Info, Store, Package, Upload, Image } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const TABS = [
@@ -52,6 +52,64 @@ function SettingsSection({ keys, title, fields, onSave }: {
           ))}
           <Button type="submit" loading={isSubmitting}>Save {title}</Button>
         </form>
+      </CardContent>
+    </Card>
+  );
+}
+
+function LogoUpload() {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const { data: settings = [] } = useQuery<{ key: string; value: string }[]>({
+    queryKey: ["settings"], queryFn: () => api.get("/settings").then(r => r.data).catch(() => []),
+  });
+  const currentLogo = settings.find(s => s.key === "logo")?.value ?? "";
+
+  function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 500_000) { toast("Image must be under 500 KB", "error"); return; }
+    const reader = new FileReader();
+    reader.onload = async (ev) => {
+      const base64 = ev.target?.result as string;
+      try {
+        await api.put("/settings", { key: "logo", value: base64 }).catch(() =>
+          api.post("/settings", { key: "logo", value: base64 })
+        );
+        qc.invalidateQueries({ queryKey: ["settings"] });
+        toast("Logo saved");
+      } catch { toast("Failed to save logo", "error"); }
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function handleRemove() {
+    await api.put("/settings", { key: "logo", value: "" }).catch(() =>
+      api.post("/settings", { key: "logo", value: "" })
+    );
+    qc.invalidateQueries({ queryKey: ["settings"] });
+    toast("Logo removed");
+  }
+
+  return (
+    <Card>
+      <CardHeader><CardTitle className="text-sm flex items-center gap-2"><Image className="h-4 w-4" /> Pharmacy Logo</CardTitle></CardHeader>
+      <CardContent className="space-y-4">
+        <p className="text-xs text-gray-500">Upload your pharmacy logo. It will appear on all printed documents (invoices, receipts, statements). Recommended: PNG or JPG, max 500 KB.</p>
+        {currentLogo && (
+          <div className="flex items-center gap-4">
+            <img src={currentLogo} alt="Logo" className="max-h-16 max-w-[160px] object-contain border rounded-lg p-2 bg-gray-50" />
+            <button onClick={handleRemove} className="text-xs text-red-600 hover:text-red-700 underline">Remove logo</button>
+          </div>
+        )}
+        <label className="flex items-center gap-2 cursor-pointer">
+          <div className="flex items-center gap-2 px-4 py-2 bg-teal-50 text-teal-700 border border-teal-200 rounded-lg text-sm font-medium hover:bg-teal-100 transition-colors">
+            <Upload className="h-4 w-4" />
+            {currentLogo ? "Replace Logo" : "Upload Logo"}
+          </div>
+          <input type="file" accept="image/png,image/jpeg,image/svg+xml" className="hidden" onChange={handleFile} />
+          <span className="text-xs text-gray-400">PNG, JPG or SVG · Max 500 KB</span>
+        </label>
       </CardContent>
     </Card>
   );
@@ -150,19 +208,25 @@ export default function Settings() {
       </div>
 
       {tab === "pharmacy" && (
-        <SettingsSection
-          title="Pharmacy Information"
-          keys={["pharmacy_name", "kra_pin", "nhif_no", "phone", "address", "county"]}
-          fields={[
-            { key: "pharmacy_name", label: "Pharmacy Name", placeholder: "My Pharmacy" },
-            { key: "kra_pin", label: "KRA PIN", placeholder: "A123456789Z" },
-            { key: "nhif_no", label: "NHIF Contract No." },
-            { key: "phone", label: "Phone", placeholder: "+254..." },
-            { key: "address", label: "Address" },
-            { key: "county", label: "County" },
-          ]}
-          onSave={saveSettings}
-        />
+        <div className="space-y-4">
+          <SettingsSection
+            title="Pharmacy Information"
+            keys={["pharmacy_name", "kra_pin", "nhif_no", "phone", "address", "county", "email", "currency", "vat_rate"]}
+            fields={[
+              { key: "pharmacy_name", label: "Pharmacy Name", placeholder: "My Pharmacy" },
+              { key: "kra_pin", label: "KRA PIN", placeholder: "A123456789Z" },
+              { key: "nhif_no", label: "NHIF Contract No." },
+              { key: "phone", label: "Phone", placeholder: "+254..." },
+              { key: "email", label: "Email", placeholder: "pharmacy@example.com" },
+              { key: "address", label: "Address" },
+              { key: "county", label: "County" },
+              { key: "currency", label: "Currency Code", placeholder: "KES" },
+              { key: "vat_rate", label: "VAT Rate (%)", placeholder: "16" },
+            ]}
+            onSave={saveSettings}
+          />
+          <LogoUpload />
+        </div>
       )}
 
       {tab === "branch" && (

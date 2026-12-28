@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Printer, AlertTriangle } from "lucide-react";
 import { DatePicker } from "../../components/ui/DatePicker";
 import api from "../../lib/api";
+import { printCustomerStatementA4 } from "../../lib/printTemplates";
+import { usePrintSettings } from "../../hooks/usePrintSettings";
 
 function fmt(n: number) { return n.toLocaleString("en-KE", { minimumFractionDigits: 2 }); }
 function fmtDate(d: string) { return new Date(d).toLocaleDateString("en-KE"); }
@@ -12,6 +14,7 @@ export default function CustomerStatement() {
   const [dateFrom, setDateFrom] = useState(() => { const d = new Date(); d.setDate(1); d.setMonth(0); return d.toISOString().slice(0, 10); });
   const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [fetchTrigger, setFetchTrigger] = useState(0);
+  const ps = usePrintSettings();
 
   const { data: customers = [] } = useQuery<any[]>({
     queryKey: ["customers-select"],
@@ -26,40 +29,7 @@ export default function CustomerStatement() {
 
   function handlePrint() {
     if (!statement) return;
-    const { customer, invoices, totalBalance, aging } = statement;
-    const w = window.open("", "_blank", "width=900,height=700");
-    if (!w) return;
-    const html = `<!DOCTYPE html><html><head><title>Statement - ${customer.name}</title>
-<style>body{font-family:sans-serif;padding:24px;font-size:13px;color:#111}h1{font-size:18px}h2{font-size:14px;color:#666}
-table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border-bottom:1px solid #eee;padding:7px 10px;text-align:left}
-th{background:#f5f5f5;font-size:11px;text-transform:uppercase}.right{text-align:right}.red{color:#dc2626}.green{color:#16a34a}
-.aging{display:flex;gap:16px;margin-top:16px}.aging-box{flex:1;border:1px solid #eee;border-radius:8px;padding:12px;text-align:center}
-.aging-label{font-size:11px;color:#666;text-transform:uppercase;margin-bottom:4px}.aging-value{font-size:16px;font-weight:bold}
-.overdue{color:#dc2626}</style></head><body>
-<h1>Customer Statement</h1>
-<h2>${customer.name} (${customer.code ?? ""})</h2>
-<p>Period: ${fmtDate(dateFrom)} — ${fmtDate(dateTo)}</p>
-${customer.phone ? `<p>Phone: ${customer.phone}</p>` : ""}
-<table><thead><tr><th>Invoice</th><th>Date</th><th>Due Date</th><th class="right">Total</th><th class="right">Paid</th><th class="right">Balance</th><th>Status</th></tr></thead>
-<tbody>${invoices.map((inv: any) => `<tr>
-  <td>${inv.invoiceNo}</td>
-  <td>${fmtDate(inv.date)}</td>
-  <td${inv.daysPastDue !== null && inv.daysPastDue > 0 ? ' class="overdue"' : ''}>${inv.dueDate ? fmtDate(inv.dueDate) + (inv.daysPastDue > 0 ? ` (${inv.daysPastDue}d overdue)` : "") : "—"}</td>
-  <td class="right">KSh ${fmt(inv.total)}</td>
-  <td class="right green">KSh ${fmt(inv.paid)}</td>
-  <td class="right${inv.balance > 0 ? " red" : ""}">KSh ${fmt(inv.balance)}</td>
-  <td>${inv.paymentStatus}</td>
-</tr>`).join("")}</tbody>
-<tfoot><tr style="font-weight:bold;border-top:2px solid #333"><td colspan="5">Total Outstanding</td><td class="right red">KSh ${fmt(totalBalance)}</td><td></td></tr></tfoot>
-</table>
-<div class="aging">
-<div class="aging-box"><div class="aging-label">Current</div><div class="aging-value">KSh ${fmt(aging.current)}</div></div>
-<div class="aging-box"><div class="aging-label">1-30 Days</div><div class="aging-value" style="color:#f59e0b">KSh ${fmt(aging.days30)}</div></div>
-<div class="aging-box"><div class="aging-label">31-60 Days</div><div class="aging-value" style="color:#f97316">KSh ${fmt(aging.days60)}</div></div>
-<div class="aging-box"><div class="aging-label">60+ Days</div><div class="aging-value" style="color:#dc2626">KSh ${fmt(aging.days90plus)}</div></div>
-</div>
-</body></html>`;
-    w.document.write(html); w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
+    printCustomerStatementA4(statement, ps, dateFrom, dateTo);
   }
 
   return (

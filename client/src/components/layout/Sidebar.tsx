@@ -87,6 +87,9 @@ const NAV: NavItem[] = [
   {
     label: "Reports", icon: BarChart3, navKey: "reports",
     children: [
+      { label: "General Ledger",    href: "/reports/general-ledger", section: "Financials" },
+      { label: "Customer Statement", href: "/sales/customer-statement" },
+      { label: "Asset Register",    href: "/reports/asset-register" },
       { label: "Daily Sales",       href: "/reports/daily",          section: "Sales" },
       { label: "Sales History",     href: "/reports/sales" },
       { label: "Purchases Report",  href: "/reports/purchases",      section: "Purchasing" },

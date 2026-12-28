@@ -1,11 +1,13 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import { DateRangeFilter } from "../../components/DateRangeFilter";
-import { Search, Eye, X, Plus, AlertTriangle, DollarSign, Ban, ChevronLeft } from "lucide-react";
+import { Search, Eye, X, Plus, AlertTriangle, DollarSign, Ban, ChevronLeft, Printer, ChevronDown } from "lucide-react";
 import { DatePicker } from "../../components/ui/DatePicker";
 import api from "../../lib/api";
 import { DocLine, ARLineRow, AR_COLS, AddItemRow, DocSummaryBar, computeTotals } from "../../components/DocLineRow";
+import { printSalesInvoiceA4, printSalesInvoiceThermal } from "../../lib/printTemplates";
+import { usePrintSettings } from "../../hooks/usePrintSettings";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface InvoiceItem {
@@ -196,6 +198,9 @@ function InvoiceDetailDialog({ inv, onClose, onRefresh }: { inv: Invoice; onClos
   const navigate = useNavigate();
   const [showPayment, setShowPayment] = useState(false);
   const [showVoid, setShowVoid] = useState(false);
+  const [printOpen, setPrintOpen] = useState(false);
+  const printRef = useRef<HTMLDivElement>(null);
+  const ps = usePrintSettings();
   const { data, refetch } = useQuery<Invoice>({
     queryKey: ["invoice", inv.id],
     queryFn: () => api.get(`/sales/${inv.id}`).then(r => r.data),
@@ -203,50 +208,12 @@ function InvoiceDetailDialog({ inv, onClose, onRefresh }: { inv: Invoice; onClos
   const full = data ?? inv;
   const isOverdue = full.dueDate && full.balance > 0 && new Date(full.dueDate) < new Date();
 
-  function handlePrint() {
-    const w = window.open("", "_blank", "width=800,height=600");
-    if (!w) return;
-    const html = `<!DOCTYPE html><html><head><title>${full.invoiceNo}</title>
-<style>
-body{font-family:sans-serif;padding:24px;font-size:13px;color:#111}
-h1{font-size:18px;margin:0}h2{font-size:14px;margin:4px 0}
-.header{display:flex;justify-content:space-between;margin-bottom:16px}
-table{width:100%;border-collapse:collapse;margin:12px 0}
-th,td{border-bottom:1px solid #eee;padding:6px 8px;text-align:left}
-th{background:#f5f5f5;font-size:11px;text-transform:uppercase}
-.right{text-align:right}.totals{width:280px;margin-left:auto}
-.total-row{display:flex;justify-content:space-between;padding:4px 0}
-.grand-total{font-weight:bold;border-top:2px solid #333;padding-top:6px}
-</style></head><body>
-<div class="header">
-  <div><h1>INVOICE</h1><h2>${full.invoiceNo}</h2></div>
-  <div style="text-align:right">
-    <div>Date: ${fmtDate(full.date)}</div>
-    ${full.dueDate ? `<div>Due: ${fmtDate(full.dueDate)}</div>` : ""}
-    <div>Status: ${full.paymentStatus}</div>
-  </div>
-</div>
-<div>Customer: <strong>${full.customer?.name ?? "Walk-in"}</strong></div>
-<div>Branch: ${full.branch?.name ?? ""}</div>
-<table>
-<thead><tr><th>Item</th><th>Code</th><th>UoM</th><th class="right">Qty</th><th class="right">Unit Price</th><th class="right">Total</th></tr></thead>
-<tbody>${(full.items ?? []).map(it => `<tr><td>${it.item?.name ?? ""}</td><td>${it.item?.code ?? ""}</td><td>${it.item?.uom?.code ?? ""}</td><td class="right">${it.quantity}</td><td class="right">KSh ${fmt(it.unitPrice)}</td><td class="right">KSh ${fmt(it.lineTotal)}</td></tr>`).join("")}</tbody>
-</table>
-<div class="totals">
-  <div class="total-row"><span>Subtotal</span><span>KSh ${fmt(full.subTotal ?? 0)}</span></div>
-  ${(full.discount ?? 0) > 0 ? `<div class="total-row"><span>Discount</span><span>-KSh ${fmt(full.discount ?? 0)}</span></div>` : ""}
-  ${(full.taxAmount ?? 0) > 0 ? `<div class="total-row"><span>VAT</span><span>KSh ${fmt(full.taxAmount ?? 0)}</span></div>` : ""}
-  <div class="total-row grand-total"><span>TOTAL</span><span>KSh ${fmt(full.total)}</span></div>
-  <div class="total-row" style="color:green"><span>Paid</span><span>KSh ${fmt(full.paid)}</span></div>
-  ${full.balance > 0 ? `<div class="total-row" style="color:red"><span>Balance</span><span>KSh ${fmt(full.balance)}</span></div>` : ""}
-</div>
-${full.notes ? `<p style="margin-top:16px;color:#666">Notes: ${full.notes}</p>` : ""}
-</body></html>`;
-    w.document.write(html);
-    w.document.close();
-    w.focus();
-    setTimeout(() => w.print(), 300);
-  }
+  useEffect(() => {
+    if (!printOpen) return;
+    const handler = (e: MouseEvent) => { if (printRef.current && !printRef.current.contains(e.target as Node)) setPrintOpen(false); };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [printOpen]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 overflow-y-auto py-6">
@@ -267,9 +234,26 @@ ${full.notes ? `<p style="margin-top:16px;color:#666">Notes: ${full.notes}</p>` 
                 <DollarSign size={12} /> Receive Payment
               </button>
             )}
-            <button onClick={handlePrint} className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 text-gray-700 text-xs font-medium rounded-lg hover:bg-gray-200">
-              🖨 Print
-            </button>
+            <div className="relative" ref={printRef}>
+              <div className="flex items-center rounded-lg overflow-hidden border border-gray-200">
+                <button onClick={() => printSalesInvoiceA4(full, ps)} className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 text-gray-700 text-xs font-medium hover:bg-gray-200">
+                  <Printer size={12} /> Print A4
+                </button>
+                <button onClick={() => setPrintOpen(o => !o)} className="px-2 py-1.5 bg-gray-100 text-gray-700 hover:bg-gray-200 border-l border-gray-300">
+                  <ChevronDown size={12} />
+                </button>
+              </div>
+              {printOpen && (
+                <div className="absolute right-0 top-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg z-30 w-44 py-1">
+                  <button onClick={() => { printSalesInvoiceA4(full, ps); setPrintOpen(false); }} className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2">
+                    🗒 A4 / Laser Jet
+                  </button>
+                  <button onClick={() => { printSalesInvoiceThermal(full, ps); setPrintOpen(false); }} className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2">
+                    🧾 80mm Thermal
+                  </button>
+                </div>
+              )}
+            </div>
             {full.status === "POSTED" && (
               <button onClick={() => setShowVoid(true)} className="flex items-center gap-1.5 px-3 py-1.5 bg-red-50 text-red-700 text-xs font-medium rounded-lg hover:bg-red-100 border border-red-200">
                 <Ban size={12} /> Void

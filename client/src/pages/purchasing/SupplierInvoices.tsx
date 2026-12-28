@@ -2,10 +2,12 @@ import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import { DateRangeFilter } from "../../components/DateRangeFilter";
-import { Plus, Eye, CheckCircle, FileText, ChevronLeft } from "lucide-react";
+import { Plus, Eye, CheckCircle, FileText, ChevronLeft, Printer } from "lucide-react";
 import { DatePicker } from "../../components/ui/DatePicker";
 import api from "../../lib/api";
 import { DocLine, APLineRow, AddItemRow, DocSummaryBar, computeTotals } from "../../components/DocLineRow";
+import { printSupplierInvoiceA4 } from "../../lib/printTemplates";
+import { usePrintSettings } from "../../hooks/usePrintSettings";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -244,6 +246,7 @@ function SIEditor({ onClose, initialPoId }: { onClose: () => void; initialPoId?:
 
 function SIDetail({ siId, onClose }: { siId: string; onClose: () => void }) {
   const navigate = useNavigate();
+  const ps = usePrintSettings();
   const { data: si, isLoading } = useQuery({
     queryKey: ["supplier-invoice", siId],
     queryFn: () => api.get(`/supplier-invoices/${siId}`).then(r => r.data),
@@ -260,7 +263,12 @@ function SIDetail({ siId, onClose }: { siId: string; onClose: () => void }) {
             <StatusBadge status={si.status} colors={STATUS_COLORS} />
             <StatusBadge status={si.paymentStatus} colors={PAY_COLORS} />
           </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600">✕</button>
+          <div className="flex items-center gap-2">
+            <button onClick={() => printSupplierInvoiceA4(si, ps)} className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 text-gray-700 text-xs font-medium rounded-lg hover:bg-gray-200">
+              <Printer size={12} /> Print
+            </button>
+            <button onClick={onClose} className="text-gray-400 hover:text-gray-600">✕</button>
+          </div>
         </div>
         <div className="p-6">
           <div className="grid grid-cols-3 gap-4 text-sm mb-5">

@@ -194,4 +194,69 @@ router.get("/stock-audit", async (req, res) => {
   res.json({ rows });
 });
 
+// ─── General Ledger ───────────────────────────────────────────────────────────
+router.get("/general-ledger", async (req, res) => {
+  const { dateFrom, dateTo, accountId } = req.query as Record<string, string>;
+  if (!dateFrom) return res.status(400).json({ error: "dateFrom is required" });
+
+  const from = new Date(dateFrom);
+  const to = dateTo ? new Date(new Date(dateTo).setHours(23, 59, 59, 999)) : new Date();
+  const dateFilter = { gte: from, lte: to };
+
+  const accountWhere = accountId ? { id: accountId } : {};
+
+  const [accounts, openingLines] = await Promise.all([
+    prisma.account.findMany({
+      where: { isActive: true, ...accountWhere },
+      include: {
+        journalLines: {
+          where: { entry: { date: dateFilter } },
+          include: {
+            entry: { select: { entryNo: true, date: true, description: true, reference: true } },
+          },
+          orderBy: { entry: { date: "asc" } },
+        },
+      },
+      orderBy: { code: "asc" },
+    }),
+    prisma.journalLine.groupBy({
+      by: ["accountId"],
+      where: { entry: { date: { lt: from } } },
+      _sum: { debit: true, credit: true },
+    }),
+  ]);
+
+  const openingMap: Record<string, number> = {};
+  for (const l of openingLines) {
+    openingMap[l.accountId] = (l._sum.debit ?? 0) - (l._sum.credit ?? 0);
+  }
+
+  const result = accounts
+    .filter(acc => acc.journalLines.length > 0 || acc.id in openingMap)
+    .map(acc => {
+      const opening = openingMap[acc.id] ?? 0;
+      const periodDebit = acc.journalLines.reduce((s, l) => s + l.debit, 0);
+      const periodCredit = acc.journalLines.reduce((s, l) => s + l.credit, 0);
+      const closing = opening + periodDebit - periodCredit;
+      return {
+        account: { id: acc.id, code: acc.code, name: acc.name, type: acc.type },
+        opening,
+        periodDebit,
+        periodCredit,
+        closing,
+        lines: acc.journalLines.map(l => ({
+          date: l.entry.date,
+          entryNo: l.entry.entryNo,
+          description: l.entry.description,
+          reference: l.entry.reference,
+          debit: l.debit,
+          credit: l.credit,
+          notes: l.notes,
+        })),
+      };
+    });
+
+  res.json({ result, dateFrom, dateTo });
+});
+
 export default router;

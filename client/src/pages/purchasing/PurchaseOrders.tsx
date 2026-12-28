@@ -1,11 +1,13 @@
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Eye, Send, XCircle, FileText, ChevronLeft, MoreVertical } from "lucide-react";
+import { Plus, Eye, Send, XCircle, FileText, ChevronLeft, MoreVertical, Printer } from "lucide-react";
 import { DatePicker } from "../../components/ui/DatePicker";
 import { useNavigate, useSearchParams, useLocation } from "react-router-dom";
 import api from "../../lib/api";
 import { DocLine, APLineRow, AddItemRow, DocSummaryBar, computeTotals } from "../../components/DocLineRow";
 import { DateRangeFilter } from "../../components/DateRangeFilter";
+import { printPurchaseOrderA4 } from "../../lib/printTemplates";
+import { usePrintSettings } from "../../hooks/usePrintSettings";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -208,6 +210,7 @@ function POEditor({ onClose }: { onClose: () => void }) {
 
 function PODetail({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
   const navigate = useNavigate();
+  const ps = usePrintSettings();
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
       <div className="bg-white rounded-xl shadow-2xl w-full max-w-3xl mx-4 max-h-[90vh] flex flex-col">
@@ -216,7 +219,12 @@ function PODetail({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
             <h2 className="text-lg font-semibold text-gray-800">{po.poNo}</h2>
             <StatusBadge status={po.status} />
           </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600">✕</button>
+          <div className="flex items-center gap-2">
+            <button onClick={() => printPurchaseOrderA4(po, ps)} className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 text-gray-700 text-xs font-medium rounded-lg hover:bg-gray-200">
+              <Printer size={12} /> Print LPO
+            </button>
+            <button onClick={onClose} className="text-gray-400 hover:text-gray-600">✕</button>
+          </div>
         </div>
         <div className="p-6 overflow-y-auto">
           <div className="grid grid-cols-2 gap-3 text-sm mb-5">
