@@ -101,29 +101,33 @@ router.get("/payments", async (req, res) => {
 
 // ─── Customer statement ───────────────────────────────────────────────────────
 router.get("/statement/:customerId", async (req, res) => {
-  const { dateFrom, dateTo } = req.query as Record<string, string>;
-  const where: any = { customerId: req.params.customerId, type: "INVOICE", status: { not: "VOID" } };
-  if (dateFrom || dateTo) where.date = { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) };
-  const [customer, invoices] = await Promise.all([
-    prisma.businessPartner.findUniqueOrThrow({ where: { id: req.params.customerId }, select: { id: true, name: true, code: true, phone: true, email: true } }),
-    prisma.invoice.findMany({ where, orderBy: { date: "asc" }, include: { payments: { select: { amount: true, method: true, date: true } } } }),
-  ]);
-  const now = new Date();
-  const rows = invoices.map(inv => {
-    const daysPastDue = inv.dueDate ? Math.floor((now.getTime() - inv.dueDate.getTime()) / 86400000) : null;
-    return { ...inv, daysPastDue };
-  });
-  const totalBalance = invoices.reduce((s, i) => s + i.balance, 0);
-  const aging = { current: 0, days30: 0, days60: 0, days90plus: 0 };
-  for (const r of rows) {
-    if (r.balance <= 0) continue;
-    const d = r.daysPastDue ?? 0;
-    if (d <= 0) aging.current += r.balance;
-    else if (d <= 30) aging.days30 += r.balance;
-    else if (d <= 60) aging.days60 += r.balance;
-    else aging.days90plus += r.balance;
+  try {
+    const { dateFrom, dateTo } = req.query as Record<string, string>;
+    const where: any = { customerId: req.params.customerId, status: { not: "VOID" } };
+    if (dateFrom || dateTo) where.date = { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) };
+    const [customer, invoices] = await Promise.all([
+      prisma.businessPartner.findUniqueOrThrow({ where: { id: req.params.customerId }, select: { id: true, name: true, code: true, phone: true, email: true } }),
+      prisma.invoice.findMany({ where, orderBy: { date: "asc" }, include: { payments: { select: { amount: true, method: true, date: true } } } }),
+    ]);
+    const now = new Date();
+    const rows = invoices.map(inv => {
+      const daysPastDue = inv.dueDate ? Math.floor((now.getTime() - inv.dueDate.getTime()) / 86400000) : null;
+      return { ...inv, daysPastDue };
+    });
+    const totalBalance = invoices.reduce((s, i) => s + i.balance, 0);
+    const aging = { current: 0, days30: 0, days60: 0, days90plus: 0 };
+    for (const r of rows) {
+      if (r.balance <= 0) continue;
+      const d = r.daysPastDue ?? 0;
+      if (d <= 0) aging.current += r.balance;
+      else if (d <= 30) aging.days30 += r.balance;
+      else if (d <= 60) aging.days60 += r.balance;
+      else aging.days90plus += r.balance;
+    }
+    res.json({ customer, invoices: rows, totalBalance, aging });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
   }
-  res.json({ customer, invoices: rows, totalBalance, aging });
 });
 
 // ─── Daily report ─────────────────────────────────────────────────────────────

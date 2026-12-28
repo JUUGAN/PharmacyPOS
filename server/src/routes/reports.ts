@@ -197,67 +197,146 @@ router.get("/stock-audit", async (req, res) => {
 // ─── General Ledger ───────────────────────────────────────────────────────────
 router.get("/general-ledger", async (req, res) => {
   try {
-  const { dateFrom, dateTo, accountId } = req.query as Record<string, string>;
-  if (!dateFrom) return res.status(400).json({ error: "dateFrom is required" });
+    const { dateFrom, dateTo, bpId } = req.query as Record<string, string>;
+    if (!dateFrom) return res.status(400).json({ error: "dateFrom is required" });
 
-  const from = new Date(dateFrom);
-  const to = dateTo ? new Date(new Date(dateTo).setHours(23, 59, 59, 999)) : new Date();
-  const dateFilter = { gte: from, lte: to };
+    const from = new Date(dateFrom + "T00:00:00");
+    const to = dateTo ? new Date(dateTo + "T23:59:59") : new Date();
+    const dateFilter = { gte: from, lte: to };
 
-  const accountWhere: any = accountId ? { id: accountId } : {};
+    // Resolve BP type if filtering
+    let bp: any = null;
+    if (bpId) {
+      bp = await prisma.businessPartner.findUnique({
+        where: { id: bpId },
+        select: { id: true, name: true, code: true, type: true },
+      });
+    }
 
-  const [accounts, openingLines] = await Promise.all([
-    prisma.account.findMany({
-      where: { ...accountWhere },
-      include: {
-        journalLines: {
-          where: { entry: { date: dateFilter } },
-          include: {
-            entry: { select: { entryNo: true, date: true, description: true, reference: true } },
-          },
-          orderBy: { entry: { date: "asc" } },
-        },
-      },
-      orderBy: { code: "asc" },
-    }),
-    prisma.journalLine.groupBy({
-      by: ["accountId"],
-      where: { entry: { date: { lt: from } } },
-      _sum: { debit: true, credit: true },
-    }),
-  ]);
+    const isCustomerView = !bpId || bp?.type === "CUSTOMER" || bp?.type === "BOTH" || bp?.type === "INSURANCE";
+    const isSupplierView = !bpId || bp?.type === "SUPPLIER" || bp?.type === "BOTH";
 
-  const openingMap: Record<string, number> = {};
-  for (const l of openingLines) {
-    openingMap[l.accountId] = (l._sum.debit ?? 0) - (l._sum.credit ?? 0);
-  }
+    const [payments, invoices, supplierInvoices] = await Promise.all([
+      isCustomerView
+        ? prisma.payment.findMany({
+            where: { date: dateFilter, ...(bpId ? { customerId: bpId } : {}) },
+            include: {
+              invoice: { select: { invoiceNo: true } },
+              customer: { select: { name: true, code: true } },
+            },
+            orderBy: { date: "asc" },
+          })
+        : Promise.resolve([] as any[]),
 
-  const result = accounts
-    .filter(acc => acc.journalLines.length > 0 || acc.id in openingMap)
-    .map(acc => {
-      const opening = openingMap[acc.id] ?? 0;
-      const periodDebit = acc.journalLines.reduce((s, l) => s + l.debit, 0);
-      const periodCredit = acc.journalLines.reduce((s, l) => s + l.credit, 0);
-      const closing = opening + periodDebit - periodCredit;
-      return {
-        account: { id: acc.id, code: acc.code, name: acc.name, type: acc.type },
-        opening,
-        periodDebit,
-        periodCredit,
-        closing,
-        lines: acc.journalLines.map(l => ({
-          date: l.entry.date,
-          entryNo: l.entry.entryNo,
-          description: l.entry.description,
-          reference: l.entry.reference,
-          debit: l.debit,
-          credit: l.credit,
-          notes: l.notes,
+      isCustomerView
+        ? prisma.invoice.findMany({
+            where: { date: dateFilter, status: "POSTED", ...(bpId ? { customerId: bpId } : {}) },
+            include: { customer: { select: { name: true, code: true } } },
+            orderBy: { date: "asc" },
+          })
+        : Promise.resolve([] as any[]),
+
+      isSupplierView
+        ? prisma.supplierInvoice.findMany({
+            where: { date: dateFilter, status: "POSTED", type: "INVOICE", ...(bpId ? { supplierId: bpId } : {}) },
+            include: { supplier: { select: { name: true, code: true } } },
+            orderBy: { date: "asc" },
+          })
+        : Promise.resolve([] as any[]),
+    ]);
+
+    const result: any[] = [];
+
+    // ── Payments grouped by method ────────────────────────────────────────────
+    const METHOD_INFO: Record<string, { code: string; name: string }> = {
+      CASH:      { code: "1000", name: "Cash Receipts" },
+      MPESA:     { code: "1001", name: "M-PESA Receipts" },
+      CARD:      { code: "1002", name: "Card / POS Receipts" },
+      CHEQUE:    { code: "1003", name: "Cheque Receipts" },
+      INSURANCE: { code: "1004", name: "Insurance Receipts" },
+      CREDIT:    { code: "1005", name: "Credit Collections" },
+    };
+    const methodMap: Record<string, any[]> = {};
+    for (const p of payments) {
+      if (!methodMap[p.method]) methodMap[p.method] = [];
+      methodMap[p.method].push(p);
+    }
+    for (const [method, pmts] of Object.entries(methodMap)) {
+      const info = METHOD_INFO[method] ?? { code: "1099", name: `${method} Receipts` };
+      const total = pmts.reduce((s, p) => s + p.amount, 0);
+      result.push({
+        account: { id: `pay-${method}`, code: info.code, name: info.name, type: "ASSET" },
+        opening: 0,
+        periodDebit: total,
+        periodCredit: 0,
+        closing: total,
+        lines: pmts.map(p => ({
+          date: p.date,
+          entryNo: p.paymentNo,
+          description: `${method} payment${p.invoice ? ` — ${p.invoice.invoiceNo}` : ""}${!bpId && p.customer ? ` (${p.customer.name})` : ""}`,
+          reference: p.mpesaRef ?? p.chequeNo ?? p.claimNo ?? "",
+          debit: p.amount,
+          credit: 0,
+          notes: p.notes ?? null,
         })),
-      };
-    });
+      });
+    }
 
-  res.json({ result, dateFrom, dateTo });
+    // ── Sales invoices ────────────────────────────────────────────────────────
+    if (invoices.length > 0) {
+      const totalInvoiced = invoices.reduce((s: number, i: any) => s + i.total, 0);
+      const totalPaid     = invoices.reduce((s: number, i: any) => s + i.paid, 0);
+      result.push({
+        account: {
+          id: bpId ? "bp-sales" : "ar",
+          code: bpId ? "4000" : "1100",
+          name: bpId ? `Sales — ${bp?.name ?? "Customer"}` : "Sales / Accounts Receivable",
+          type: bpId ? "REVENUE" : "ASSET",
+        },
+        opening: 0,
+        periodDebit: totalInvoiced,
+        periodCredit: totalPaid,
+        closing: totalInvoiced - totalPaid,
+        lines: invoices.map((i: any) => ({
+          date: i.date,
+          entryNo: i.invoiceNo,
+          description: `Invoice to ${i.customer?.name ?? "Walk-in Customer"}`,
+          reference: i.paymentStatus,
+          debit: i.total,
+          credit: i.paid,
+          notes: null,
+        })),
+      });
+    }
+
+    // ── Supplier invoices ─────────────────────────────────────────────────────
+    if (supplierInvoices.length > 0) {
+      const totalSI   = supplierInvoices.reduce((s: number, i: any) => s + i.total, 0);
+      const totalPaid = supplierInvoices.reduce((s: number, i: any) => s + i.paid, 0);
+      result.push({
+        account: {
+          id: bpId ? "bp-purchases" : "ap",
+          code: "2000",
+          name: bpId ? `Purchases — ${bp?.name ?? "Supplier"}` : "Accounts Payable (Purchases)",
+          type: "LIABILITY",
+        },
+        opening: 0,
+        periodDebit: totalPaid,
+        periodCredit: totalSI,
+        closing: totalSI - totalPaid,
+        lines: supplierInvoices.map((i: any) => ({
+          date: i.date,
+          entryNo: i.invoiceNo,
+          description: `Invoice from ${i.supplier?.name ?? "Supplier"}`,
+          reference: i.paymentStatus,
+          debit: i.paid,
+          credit: i.total,
+          notes: null,
+        })),
+      });
+    }
+
+    res.json({ result, dateFrom, dateTo, bp: bp ?? null });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }

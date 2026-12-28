@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Printer, BookOpen, Search, ChevronDown, ChevronRight } from "lucide-react";
+import { Printer, BookOpen, Search, ChevronDown, ChevronRight, Users } from "lucide-react";
 import { DatePicker } from "../../components/ui/DatePicker";
 import api from "../../lib/api";
 import { printGeneralLedgerA4 } from "../../lib/printTemplates";
@@ -17,36 +17,16 @@ const TYPE_COLORS: Record<string, string> = {
   EXPENSE:   "bg-orange-100 text-orange-700",
 };
 
-interface Account { id: string; code: string; name: string; type: string; }
+interface BP { id: string; code: string; name: string; type: string; }
 
-// Searchable account selector
-function AccountSelector({ accounts, selected, onChange }: {
-  accounts: Account[];
-  selected: string[];
-  onChange: (ids: string[]) => void;
-}) {
+function BPSelector({ bps, value, onChange }: { bps: BP[]; value: string; onChange: (id: string) => void }) {
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
-
-  const filtered = accounts.filter(a =>
-    a.code.toLowerCase().includes(search.toLowerCase()) ||
-    a.name.toLowerCase().includes(search.toLowerCase()) ||
-    a.type.toLowerCase().includes(search.toLowerCase())
+  const selected = bps.find(b => b.id === value);
+  const filtered = bps.filter(b =>
+    b.name.toLowerCase().includes(search.toLowerCase()) ||
+    b.code.toLowerCase().includes(search.toLowerCase())
   );
-
-  const isAllSelected = selected.length === 0;
-
-  function toggle(id: string) {
-    if (selected.includes(id)) onChange(selected.filter(s => s !== id));
-    else onChange([...selected, id]);
-  }
-
-  const label = isAllSelected
-    ? "All accounts"
-    : selected.length === 1
-      ? (accounts.find(a => a.id === selected[0])?.name ?? "1 account")
-      : `${selected.length} accounts selected`;
-
   return (
     <div className="relative">
       <button
@@ -54,67 +34,43 @@ function AccountSelector({ accounts, selected, onChange }: {
         onClick={() => setOpen(o => !o)}
         className="flex items-center justify-between gap-2 min-w-56 border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white hover:border-teal-400 focus:outline-none focus:ring-2 focus:ring-teal-400 text-left"
       >
-        <span className={isAllSelected ? "text-gray-400" : "text-gray-800 font-medium"}>{label}</span>
+        <span className={!selected ? "text-gray-400" : "text-gray-800 font-medium"}>
+          {selected ? `${selected.name}` : "All (no BP filter)"}
+        </span>
         <ChevronDown size={14} className={`text-gray-400 transition-transform shrink-0 ${open ? "rotate-180" : ""}`} />
       </button>
-
       {open && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
           <div className="absolute left-0 top-full mt-1 z-20 bg-white border border-gray-200 rounded-xl shadow-xl w-80">
-            {/* Search */}
             <div className="p-2 border-b border-gray-100">
               <div className="flex items-center gap-2 px-2 py-1.5 bg-gray-50 rounded-lg">
                 <Search size={13} className="text-gray-400 shrink-0" />
-                <input
-                  autoFocus
-                  value={search}
-                  onChange={e => setSearch(e.target.value)}
-                  placeholder="Search accounts…"
-                  className="bg-transparent text-sm outline-none flex-1 text-gray-700"
-                />
+                <input autoFocus value={search} onChange={e => setSearch(e.target.value)}
+                  placeholder="Search customer or supplier…"
+                  className="bg-transparent text-sm outline-none flex-1 text-gray-700" />
               </div>
             </div>
-            {/* All option */}
             <div className="p-1 border-b border-gray-100">
-              <button
-                onClick={() => { onChange([]); setOpen(false); }}
-                className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-colors ${isAllSelected ? "bg-teal-50 text-teal-700 font-medium" : "text-gray-600 hover:bg-gray-50"}`}
-              >
-                All accounts (combined report)
+              <button onClick={() => { onChange(""); setOpen(false); }}
+                className={`w-full text-left px-3 py-2 rounded-lg text-sm ${!value ? "bg-teal-50 text-teal-700 font-medium" : "text-gray-600 hover:bg-gray-50"}`}>
+                All transactions (no BP filter)
               </button>
             </div>
-            {/* Account list */}
             <div className="max-h-64 overflow-y-auto p-1">
               {filtered.length === 0 ? (
-                <p className="text-xs text-gray-400 text-center py-4">No accounts match</p>
-              ) : (
-                filtered.map(acc => (
-                  <label key={acc.id} className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-gray-50 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      className="accent-teal-600 shrink-0"
-                      checked={selected.includes(acc.id)}
-                      onChange={() => toggle(acc.id)}
-                    />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs text-teal-600 font-semibold">{acc.code}</span>
-                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-semibold ${TYPE_COLORS[acc.type] ?? "bg-gray-100 text-gray-600"}`}>{acc.type}</span>
-                      </div>
-                      <div className="text-sm text-gray-700 truncate">{acc.name}</div>
-                    </div>
-                  </label>
-                ))
-              )}
-            </div>
-            {selected.length > 0 && (
-              <div className="p-2 border-t border-gray-100">
-                <button onClick={() => onChange([])} className="w-full text-xs text-gray-400 hover:text-gray-600">
-                  Clear selection
+                <p className="text-xs text-gray-400 text-center py-4">No matches</p>
+              ) : filtered.map(b => (
+                <button key={b.id} onClick={() => { onChange(b.id); setOpen(false); }}
+                  className={`w-full text-left px-3 py-2 rounded-lg hover:bg-gray-50 ${value === b.id ? "bg-teal-50" : ""}`}>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-xs text-teal-600 font-semibold">{b.code}</span>
+                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-semibold ${b.type === "CUSTOMER" ? "bg-blue-100 text-blue-700" : b.type === "SUPPLIER" ? "bg-orange-100 text-orange-700" : "bg-gray-100 text-gray-600"}`}>{b.type}</span>
+                  </div>
+                  <div className="text-sm text-gray-800">{b.name}</div>
                 </button>
-              </div>
-            )}
+              ))}
+            </div>
           </div>
         </>
       )}
@@ -125,32 +81,27 @@ function AccountSelector({ accounts, selected, onChange }: {
 export default function GeneralLedger() {
   const [dateFrom, setDateFrom] = useState(() => { const d = new Date(); d.setDate(1); d.setMonth(0); return d.toISOString().slice(0, 10); });
   const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
-  const [selectedAccounts, setSelectedAccounts] = useState<string[]>([]);
+  const [bpId, setBpId] = useState("");
   const [fetchTrigger, setFetchTrigger] = useState(0);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const ps = usePrintSettings();
 
-  const { data: allAccounts = [] } = useQuery<Account[]>({
-    queryKey: ["accounts-gl"],
-    queryFn: () => api.get("/accounts").then((r: any) => r.data),
+  const { data: allBPs = [] } = useQuery<BP[]>({
+    queryKey: ["bps-gl"],
+    queryFn: () => api.get("/business-partners?limit=500").then((r: any) => r.data?.data ?? r.data),
   });
 
-  // Build query params
   const params = new URLSearchParams({ dateFrom, dateTo });
-  if (selectedAccounts.length === 1) params.set("accountId", selectedAccounts[0]);
-  // For multiple accounts we filter client-side from the full result
+  if (bpId) params.set("bpId", bpId);
 
   const { data, isLoading, isError, error } = useQuery<any>({
-    queryKey: ["general-ledger", dateFrom, dateTo, selectedAccounts.join(","), fetchTrigger],
+    queryKey: ["general-ledger", dateFrom, dateTo, bpId, fetchTrigger],
     queryFn: () => api.get(`/reports/general-ledger?${params}`).then((r: any) => r.data),
     enabled: fetchTrigger > 0,
+    retry: false,
   });
 
-  // For multi-account selection (> 1), filter from full result client-side
-  const rawResult: any[] = data?.result ?? [];
-  const result = selectedAccounts.length > 1
-    ? rawResult.filter(r => selectedAccounts.includes(r.account.id))
-    : rawResult;
+  const result: any[] = data?.result ?? [];
 
   const toggleExpand = (id: string) => setExpanded(prev => ({ ...prev, [id]: !prev[id] }));
   const expandAll = () => {
@@ -191,8 +142,8 @@ export default function GeneralLedger() {
       <div className="bg-white rounded-xl border border-gray-100 p-4 mb-5">
         <div className="flex flex-wrap items-end gap-4">
           <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Account(s)</label>
-            <AccountSelector accounts={allAccounts} selected={selectedAccounts} onChange={setSelectedAccounts} />
+            <label className="block text-xs font-medium text-gray-600 mb-1">Business Partner</label>
+            <BPSelector bps={allBPs} value={bpId} onChange={setBpId} />
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-600 mb-1">From</label>
@@ -209,17 +160,12 @@ export default function GeneralLedger() {
             Run Report
           </button>
         </div>
-        {selectedAccounts.length > 0 && (
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            {selectedAccounts.map(id => {
-              const acc = allAccounts.find(a => a.id === id);
-              return acc ? (
-                <span key={id} className="inline-flex items-center gap-1 px-2 py-0.5 bg-indigo-50 text-indigo-700 rounded-full text-xs font-medium">
-                  <span className="font-mono">{acc.code}</span> {acc.name}
-                  <button onClick={() => setSelectedAccounts(prev => prev.filter(s => s !== id))} className="ml-0.5 text-indigo-400 hover:text-indigo-700">×</button>
-                </span>
-              ) : null;
-            })}
+        {bpId && data?.bp && (
+          <div className="mt-3 flex items-center gap-2">
+            <Users size={12} className="text-indigo-400" />
+            <span className="text-xs text-indigo-700 font-medium">{data.bp.name}</span>
+            <span className="text-xs text-gray-400">({data.bp.type})</span>
+            <button onClick={() => setBpId("")} className="text-xs text-gray-400 hover:text-gray-600 ml-1">× Clear</button>
           </div>
         )}
       </div>

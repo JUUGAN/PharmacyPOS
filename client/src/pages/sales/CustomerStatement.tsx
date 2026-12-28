@@ -21,10 +21,11 @@ export default function CustomerStatement() {
     queryFn: () => api.get("/business-partners?type=CUSTOMER&limit=500").then(r => r.data),
   });
 
-  const { data: statement, isLoading } = useQuery<any>({
+  const { data: statement, isLoading, isError, error } = useQuery<any>({
     queryKey: ["customer-statement", customerId, dateFrom, dateTo, fetchTrigger],
     queryFn: () => api.get(`/sales/statement/${customerId}?dateFrom=${dateFrom}&dateTo=${dateTo}`).then(r => r.data),
     enabled: !!customerId && fetchTrigger > 0,
+    retry: false,
   });
 
   function handlePrint() {
@@ -71,6 +72,11 @@ export default function CustomerStatement() {
       </div>
 
       {isLoading && <div className="text-center py-16 text-gray-400">Generating statement…</div>}
+      {isError && (
+        <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700">
+          <strong>Error:</strong> {(error as any)?.message ?? "Could not load statement. Please try again."}
+        </div>
+      )}
 
       {statement && (
         <>

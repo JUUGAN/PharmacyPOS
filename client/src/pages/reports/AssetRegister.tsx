@@ -59,6 +59,18 @@ const EMPTY_FORM: Partial<Asset> = {
   status: "ACTIVE", location: "", serialNo: "", supplier: "", description: "", notes: "",
 };
 
+const inp = "w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400";
+const sel = inp + " bg-white";
+
+function FieldRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label className="block text-xs font-medium text-gray-600 mb-1">{label}</label>
+      {children}
+    </div>
+  );
+}
+
 function AssetFormDialog({ asset, onClose }: { asset?: Asset; onClose: () => void }) {
   const qc = useQueryClient();
   const [form, setForm] = useState<Partial<Asset>>({ ...EMPTY_FORM, ...asset, purchaseDate: asset?.purchaseDate ? new Date(asset.purchaseDate).toISOString().slice(0, 10) : EMPTY_FORM.purchaseDate });
@@ -79,15 +91,6 @@ function AssetFormDialog({ asset, onClose }: { asset?: Asset; onClose: () => voi
     finally { setSaving(false); }
   }
 
-  const F = ({ label, children }: { label: string; children: React.ReactNode }) => (
-    <div>
-      <label className="block text-xs font-medium text-gray-600 mb-1">{label}</label>
-      {children}
-    </div>
-  );
-  const inp = "w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400";
-  const sel = inp + " bg-white";
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
       <div className="bg-white rounded-xl shadow-2xl w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto">
@@ -96,40 +99,40 @@ function AssetFormDialog({ asset, onClose }: { asset?: Asset; onClose: () => voi
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600">✕</button>
         </div>
         <div className="p-6 grid grid-cols-2 gap-4">
-          <F label="Asset Code *"><input className={inp} value={form.code ?? ""} onChange={e => set("code", e.target.value)} placeholder="AST-001" /></F>
-          <F label="Name *"><input className={inp} value={form.name ?? ""} onChange={e => set("name", e.target.value)} placeholder="Computer Monitor" /></F>
-          <F label="Category">
+          <FieldRow label="Asset Code *"><input className={inp} value={form.code ?? ""} onChange={e => set("code", e.target.value)} placeholder="AST-001" /></FieldRow>
+          <FieldRow label="Name *"><input className={inp} value={form.name ?? ""} onChange={e => set("name", e.target.value)} placeholder="Computer Monitor" /></FieldRow>
+          <FieldRow label="Category">
             <select className={sel} value={form.category ?? "Equipment"} onChange={e => set("category", e.target.value)}>
               {CATEGORIES.map(c => <option key={c}>{c}</option>)}
             </select>
-          </F>
-          <F label="Status">
+          </FieldRow>
+          <FieldRow label="Status">
             <select className={sel} value={form.status ?? "ACTIVE"} onChange={e => set("status", e.target.value)}>
               {STATUSES.map(s => <option key={s}>{s}</option>)}
             </select>
-          </F>
-          <F label="Purchase Date *"><input type="date" className={inp} value={form.purchaseDate ?? ""} onChange={e => set("purchaseDate", e.target.value)} /></F>
-          <F label="Purchase Cost (KES)"><input type="number" className={inp} value={form.purchaseCost ?? 0} onChange={e => set("purchaseCost", parseFloat(e.target.value) || 0)} /></F>
-          <F label="Depreciation Method">
+          </FieldRow>
+          <FieldRow label="Purchase Date *"><input type="date" className={inp} value={form.purchaseDate ?? ""} onChange={e => set("purchaseDate", e.target.value)} /></FieldRow>
+          <FieldRow label="Purchase Cost (KES)"><input type="number" className={inp} value={form.purchaseCost ?? 0} onChange={e => set("purchaseCost", parseFloat(e.target.value) || 0)} /></FieldRow>
+          <FieldRow label="Depreciation Method">
             <select className={sel} value={form.depreciationMethod ?? "STRAIGHT_LINE"} onChange={e => set("depreciationMethod", e.target.value)}>
               {DEP_METHODS.map(d => <option key={d.value} value={d.value}>{d.label}</option>)}
             </select>
-          </F>
-          <F label="Useful Life (Years)"><input type="number" className={inp} value={form.usefulLifeYears ?? 5} onChange={e => set("usefulLifeYears", parseInt(e.target.value) || 5)} /></F>
-          <F label="Salvage Value (KES)"><input type="number" className={inp} value={form.salvageValue ?? 0} onChange={e => set("salvageValue", parseFloat(e.target.value) || 0)} /></F>
-          <F label="Serial / Tag No."><input className={inp} value={form.serialNo ?? ""} onChange={e => set("serialNo", e.target.value)} /></F>
-          <F label="Location"><input className={inp} value={form.location ?? ""} onChange={e => set("location", e.target.value)} /></F>
-          <F label="Supplier / Vendor"><input className={inp} value={form.supplier ?? ""} onChange={e => set("supplier", e.target.value)} /></F>
+          </FieldRow>
+          <FieldRow label="Useful Life (Years)"><input type="number" className={inp} value={form.usefulLifeYears ?? 5} onChange={e => set("usefulLifeYears", parseInt(e.target.value) || 5)} /></FieldRow>
+          <FieldRow label="Salvage Value (KES)"><input type="number" className={inp} value={form.salvageValue ?? 0} onChange={e => set("salvageValue", parseFloat(e.target.value) || 0)} /></FieldRow>
+          <FieldRow label="Serial / Tag No."><input className={inp} value={form.serialNo ?? ""} onChange={e => set("serialNo", e.target.value)} /></FieldRow>
+          <FieldRow label="Location"><input className={inp} value={form.location ?? ""} onChange={e => set("location", e.target.value)} /></FieldRow>
+          <FieldRow label="Supplier / Vendor"><input className={inp} value={form.supplier ?? ""} onChange={e => set("supplier", e.target.value)} /></FieldRow>
           <div className="col-span-2">
-            <F label="Description"><textarea className={inp} rows={2} value={form.description ?? ""} onChange={e => set("description", e.target.value)} /></F>
+            <FieldRow label="Description"><textarea className={inp} rows={2} value={form.description ?? ""} onChange={e => set("description", e.target.value)} /></FieldRow>
           </div>
           <div className="col-span-2">
-            <F label="Notes"><textarea className={inp} rows={2} value={form.notes ?? ""} onChange={e => set("notes", e.target.value)} /></F>
+            <FieldRow label="Notes"><textarea className={inp} rows={2} value={form.notes ?? ""} onChange={e => set("notes", e.target.value)} /></FieldRow>
           </div>
           {form.status !== "ACTIVE" && (
             <>
-              <F label="Disposal Date"><input type="date" className={inp} value={form.disposalDate ?? ""} onChange={e => set("disposalDate", e.target.value)} /></F>
-              <F label="Disposal Value (KES)"><input type="number" className={inp} value={form.disposalValue ?? 0} onChange={e => set("disposalValue", parseFloat(e.target.value) || 0)} /></F>
+              <FieldRow label="Disposal Date"><input type="date" className={inp} value={form.disposalDate ?? ""} onChange={e => set("disposalDate", e.target.value)} /></FieldRow>
+              <FieldRow label="Disposal Value (KES)"><input type="number" className={inp} value={form.disposalValue ?? 0} onChange={e => set("disposalValue", parseFloat(e.target.value) || 0)} /></FieldRow>
             </>
           )}
         </div>
