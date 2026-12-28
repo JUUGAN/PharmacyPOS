@@ -118,11 +118,19 @@ router.get("/search", async (req, res) => {
 });
 
 router.get("/:id", async (req, res) => {
-  const item = await prisma.item.findUniqueOrThrow({
-    where: { id: req.params.id },
-    include: { category: true, group: true, uomGroup: { include: { baseUom: true, lines: { include: { uom: true } } } }, uom: true, purchaseUom: true, taxGroup: true, suppliers: { include: { businessPartner: true } }, uomConversions: { include: { fromUom: true, toUom: true } }, pricelistEntries: { include: { pricelist: true, uom: true } } },
+  const [item, stockBatches, costBatches] = await Promise.all([
+    prisma.item.findUniqueOrThrow({
+      where: { id: req.params.id },
+      include: { category: true, group: true, uomGroup: { include: { baseUom: true, lines: { include: { uom: true } } } }, uom: true, purchaseUom: true, taxGroup: true, suppliers: { include: { businessPartner: true } }, uomConversions: { include: { fromUom: true, toUom: true } }, pricelistEntries: { include: { pricelist: true, uom: true } } },
+    }),
+    prisma.stockBatch.groupBy({ by: ["itemId"], where: { itemId: req.params.id }, _sum: { quantity: true } }),
+    prisma.stockBatch.groupBy({ by: ["itemId"], where: { itemId: req.params.id, quantity: { gt: 0 } }, _avg: { costPrice: true } }),
+  ]);
+  res.json({
+    ...item,
+    stockOnHand: stockBatches[0]?._sum.quantity ?? 0,
+    avgCostPrice: costBatches[0]?._avg.costPrice ?? 0,
   });
-  res.json(item);
 });
 
 router.get("/:id/stock", async (req, res) => {

@@ -75,4 +75,123 @@ router.get("/purchases", async (req, res) => {
   });
 });
 
+// Stock Valuation — all items with current qty × avg cost
+router.get("/stock-valuation", async (req, res) => {
+  const { warehouseId } = req.query as Record<string, string>;
+  const batches = await prisma.stockBatch.groupBy({
+    by: ["itemId"],
+    where: { quantity: { gt: 0 }, ...(warehouseId ? { warehouseId } : {}) },
+    _sum: { quantity: true },
+    _avg: { costPrice: true },
+  });
+  const itemIds = batches.map(b => b.itemId);
+  if (!itemIds.length) return res.json({ rows: [], totalValue: 0, itemCount: 0 });
+  const items = await prisma.item.findMany({
+    where: { id: { in: itemIds } },
+    include: { uom: true, category: { select: { name: true } } },
+    orderBy: { name: "asc" },
+  });
+  const itemMap = Object.fromEntries(items.map(i => [i.id, i]));
+  const rows = batches
+    .filter(b => itemMap[b.itemId])
+    .map(b => ({
+      item: itemMap[b.itemId],
+      qty: b._sum.quantity ?? 0,
+      avgCost: b._avg.costPrice ?? 0,
+      value: (b._sum.quantity ?? 0) * (b._avg.costPrice ?? 0),
+    }))
+    .sort((a, b) => b.value - a.value);
+  const totalValue = rows.reduce((s, r) => s + r.value, 0);
+  res.json({ rows, totalValue, itemCount: rows.length });
+});
+
+// Stock Aging — batches sorted by days on hand (oldest first)
+router.get("/stock-aging", async (req, res) => {
+  const { warehouseId, minDays } = req.query as Record<string, string>;
+  const batches = await prisma.stockBatch.findMany({
+    where: { quantity: { gt: 0 }, ...(warehouseId ? { warehouseId } : {}) },
+    include: { item: { include: { uom: { select: { code: true } }, category: { select: { name: true } } } }, warehouse: { select: { name: true } } },
+    orderBy: { createdAt: "asc" },
+  });
+  const now = Date.now();
+  const rows = batches
+    .map(b => ({
+      id: b.id, batchNo: b.batchNo, qty: b.quantity, costPrice: b.costPrice,
+      value: b.quantity * b.costPrice, expiryDate: b.expiryDate, createdAt: b.createdAt,
+      daysOnHand: Math.floor((now - new Date(b.createdAt).getTime()) / 86400000),
+      item: b.item, warehouse: b.warehouse,
+    }))
+    .filter(r => !minDays || r.daysOnHand >= parseInt(minDays))
+    .sort((a, b) => b.daysOnHand - a.daysOnHand);
+  const totalValue = rows.reduce((s, r) => s + r.value, 0);
+  res.json({ rows, totalValue });
+});
+
+// Batch Details — all batches with full information
+router.get("/batch-details", async (req, res) => {
+  const { warehouseId, itemId, expiryBefore, includeEmpty } = req.query as Record<string, string>;
+  const batches = await prisma.stockBatch.findMany({
+    where: {
+      ...(includeEmpty !== "1" ? { quantity: { gt: 0 } } : {}),
+      ...(warehouseId ? { warehouseId } : {}),
+      ...(itemId ? { itemId } : {}),
+      ...(expiryBefore ? { expiryDate: { lte: new Date(expiryBefore) } } : {}),
+    },
+    include: {
+      item: { include: { uom: { select: { code: true } }, category: { select: { name: true } } } },
+      warehouse: { select: { name: true, code: true } },
+    },
+    orderBy: [{ expiryDate: "asc" }, { createdAt: "asc" }],
+    take: 2000,
+  });
+  res.json({ batches, count: batches.length });
+});
+
+// Stock Audit — opening / in / out / closing / actual / variance per item for a date range
+router.get("/stock-audit", async (req, res) => {
+  const { dateFrom, dateTo, warehouseId } = req.query as Record<string, string>;
+  if (!dateFrom) return res.status(400).json({ error: "dateFrom is required" });
+
+  const whFilter = warehouseId ? { warehouseId } : {};
+  const periodFilter = {
+    date: {
+      gte: new Date(dateFrom),
+      ...(dateTo ? { lte: new Date(dateTo + "T23:59:59.999Z") } : {}),
+    },
+  };
+  const beforeFilter = { date: { lt: new Date(dateFrom) } };
+
+  const [periodMovs, openingMovs, currentBatches] = await Promise.all([
+    prisma.stockMovement.groupBy({ by: ["itemId"], where: { ...whFilter, ...periodFilter }, _sum: { quantity: true } }),
+    prisma.stockMovement.groupBy({ by: ["itemId"], where: { ...whFilter, ...beforeFilter }, _sum: { quantity: true } }),
+    prisma.stockBatch.groupBy({ by: ["itemId"], where: { ...whFilter }, _sum: { quantity: true } }),
+  ]);
+
+  const allItemIds = [...new Set([...periodMovs.map(m => m.itemId), ...openingMovs.map(m => m.itemId), ...currentBatches.map(b => b.itemId)])];
+  if (!allItemIds.length) return res.json({ rows: [] });
+
+  const [items, inMovs, outMovs] = await Promise.all([
+    prisma.item.findMany({ where: { id: { in: allItemIds } }, include: { uom: { select: { code: true } }, category: { select: { name: true } } }, orderBy: { name: "asc" } }),
+    prisma.stockMovement.groupBy({ by: ["itemId"], where: { ...whFilter, ...periodFilter, quantity: { gt: 0 } }, _sum: { quantity: true } }),
+    prisma.stockMovement.groupBy({ by: ["itemId"], where: { ...whFilter, ...periodFilter, quantity: { lt: 0 } }, _sum: { quantity: true } }),
+  ]);
+
+  const openingMap = Object.fromEntries(openingMovs.map(m => [m.itemId, m._sum.quantity ?? 0]));
+  const inMap = Object.fromEntries(inMovs.map(m => [m.itemId, m._sum.quantity ?? 0]));
+  const outMap = Object.fromEntries(outMovs.map(m => [m.itemId, Math.abs(m._sum.quantity ?? 0)]));
+  const actualMap = Object.fromEntries(currentBatches.map(b => [b.itemId, b._sum.quantity ?? 0]));
+
+  const rows = items.map(item => {
+    const opening = openingMap[item.id] ?? 0;
+    const inQty = inMap[item.id] ?? 0;
+    const outQty = outMap[item.id] ?? 0;
+    const closing = opening + inQty - outQty;
+    const actual = actualMap[item.id] ?? 0;
+    const variance = actual - closing;
+    return { item, opening, inQty, outQty, closing, actual, variance };
+  }).filter(r => r.opening !== 0 || r.inQty !== 0 || r.outQty !== 0 || r.actual !== 0);
+
+  res.json({ rows });
+});
+
 export default router;

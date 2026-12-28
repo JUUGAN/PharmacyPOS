@@ -31,6 +31,10 @@ import DailySales from "@/pages/reports/DailySales";
 import SalesHistory from "@/pages/reports/SalesHistory";
 import PurchasesReport from "@/pages/reports/PurchasesReport";
 import StockLedger from "@/pages/reports/StockLedger";
+import StockValuation from "@/pages/reports/StockValuation";
+import StockAging from "@/pages/reports/StockAging";
+import BatchDetails from "@/pages/reports/BatchDetails";
+import StockAudit from "@/pages/reports/StockAudit";
 import Settings from "@/pages/Settings";
 import DataImport from "@/pages/admin/DataImport";
 
@@ -86,6 +90,10 @@ export default function App() {
                     <Route path="reports/sales" element={<SalesHistory />} />
                     <Route path="reports/purchases" element={<PurchasesReport />} />
                     <Route path="reports/stock-ledger" element={<StockLedger />} />
+                    <Route path="reports/stock-valuation" element={<StockValuation />} />
+                    <Route path="reports/stock-aging" element={<StockAging />} />
+                    <Route path="reports/batch-details" element={<BatchDetails />} />
+                    <Route path="reports/stock-audit" element={<StockAudit />} />
                     <Route path="settings" element={<Settings />} />
                     <Route path="admin/import" element={<DataImport />} />
                   </Routes>

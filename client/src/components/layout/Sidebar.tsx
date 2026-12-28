@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 import {
   LayoutDashboard, ShoppingCart, Package,
   BookOpen, BarChart3, ChevronDown, Truck, Settings, LogOut,
-  FileText, DollarSign,
+  FileText, DollarSign, TrendingDown, Layers, ClipboardList, BoxSelect,
 } from "lucide-react";
 import { useState } from "react";
 import { useAuthStore } from "@/stores/authStore";
@@ -27,10 +27,12 @@ function MediFlowLogo({ size = 32 }: { size?: number }) {
   );
 }
 
+interface NavChild { label: string; href: string; section?: string; }
+
 interface NavItem {
   label: string; icon: React.ElementType; href?: string;
   navKey?: keyof typeof ROLE_NAV_ACCESS;
-  children?: { label: string; href: string }[];
+  children?: NavChild[];
 }
 
 const NAV: NavItem[] = [
@@ -56,6 +58,10 @@ const NAV: NavItem[] = [
       { label: "Expiry Alerts",    href: "/inventory/expiry" },
       { label: "Stock Adjustment", href: "/inventory/adjustment" },
       { label: "Stock Count",      href: "/inventory/count" },
+      { label: "Stock Valuation",  href: "/reports/stock-valuation", section: "Reports" },
+      { label: "Stock Audit",      href: "/reports/stock-audit" },
+      { label: "Stock Aging",      href: "/reports/stock-aging" },
+      { label: "Batch Details",    href: "/reports/batch-details" },
     ],
   },
   {
@@ -81,10 +87,14 @@ const NAV: NavItem[] = [
   {
     label: "Reports", icon: BarChart3, navKey: "reports",
     children: [
-      { label: "Daily Sales",       href: "/reports/daily" },
+      { label: "Daily Sales",       href: "/reports/daily",          section: "Sales" },
       { label: "Sales History",     href: "/reports/sales" },
-      { label: "Purchases Report",  href: "/reports/purchases" },
-      { label: "Item Ledger",       href: "/reports/stock-ledger" },
+      { label: "Purchases Report",  href: "/reports/purchases",      section: "Purchasing" },
+      { label: "Item Ledger",       href: "/reports/stock-ledger",   section: "Inventory" },
+      { label: "Stock Valuation",   href: "/reports/stock-valuation" },
+      { label: "Stock Audit",       href: "/reports/stock-audit" },
+      { label: "Stock Aging",       href: "/reports/stock-aging" },
+      { label: "Batch Details",     href: "/reports/batch-details" },
     ],
   },
   { label: "Settings", icon: Settings, href: "/settings", navKey: "settings" },
@@ -105,11 +115,18 @@ function NavGroup({ item }: { item: NavItem }) {
       {open && (
         <div className="ml-7 mt-0.5 space-y-0.5">
           {item.children!.map(c => (
-            <NavLink key={c.href} to={c.href}
-              className={({ isActive }) => cn("block px-3 py-1.5 rounded-md text-sm transition-colors", isActive ? "bg-primary/10 text-primary font-medium" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900")}
-            >
-              {c.label}
-            </NavLink>
+            <div key={c.href}>
+              {c.section && (
+                <div className="px-3 pt-2 pb-0.5 text-[10px] font-semibold uppercase tracking-widest text-gray-400 select-none">
+                  {c.section}
+                </div>
+              )}
+              <NavLink to={c.href}
+                className={({ isActive }) => cn("block px-3 py-1.5 rounded-md text-sm transition-colors", isActive ? "bg-primary/10 text-primary font-medium" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900")}
+              >
+                {c.label}
+              </NavLink>
+            </div>
           ))}
         </div>
       )}
