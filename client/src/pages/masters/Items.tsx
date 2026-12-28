@@ -308,6 +308,7 @@ function ItemFormDialog({ item, cats, uoms, taxes, groups, uomGroups, pricelists
           <div className="grid grid-cols-2 gap-4">
             <Field label="Item Code" required error={errors.code?.message as string}>
               <Input {...register("code", { required: "Required" })} placeholder="AMOX500"
+                error={!!errors.code}
                 readOnly={!!item} className={item ? "bg-gray-100 cursor-not-allowed select-none" : ""} />
             </Field>
             <Field label="Barcode / Scan">
@@ -315,14 +316,14 @@ function ItemFormDialog({ item, cats, uoms, taxes, groups, uomGroups, pricelists
             </Field>
           </div>
           <Field label="Item Name" required error={errors.name?.message as string}>
-            <Input {...register("name", { required: "Required" })} placeholder="Amoxicillin 500mg Capsules" />
+            <Input {...register("name", { required: "Required" })} placeholder="Amoxicillin 500mg Capsules" error={!!errors.name} />
           </Field>
           <Field label="Generic Name">
             <Input {...register("genericName")} placeholder="Amoxicillin 500mg" />
           </Field>
           <div className="grid grid-cols-2 gap-4">
             <Field label="Category" required error={errors.categoryId?.message as string}>
-              <Select {...register("categoryId", { required: "Required" })}>
+              <Select {...register("categoryId", { required: "Required" })} error={!!errors.categoryId}>
                 <option value="">Select category</option>
                 {cats.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </Select>
@@ -341,8 +342,8 @@ function ItemFormDialog({ item, cats, uoms, taxes, groups, uomGroups, pricelists
             </Field>
           </div>
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Sale UOM (Base)" required>
-              <Select {...register("uomId", { required: true })}>
+            <Field label="Sale UOM (Base)" required error={errors.uomId?.message as string}>
+              <Select {...register("uomId", { required: "Required" })} error={!!errors.uomId}>
                 <option value="">Select UOM</option>
                 {uoms.map(u => <option key={u.id} value={u.id}>{u.name} ({u.code})</option>)}
               </Select>
@@ -355,8 +356,8 @@ function ItemFormDialog({ item, cats, uoms, taxes, groups, uomGroups, pricelists
             </Field>
           </div>
           <div className="grid grid-cols-3 gap-4">
-            <Field label="Selling Price (PCS)" required>
-              <Input {...register("sellingPrice", { required: true, valueAsNumber: true, min: 0 })} type="number" step="0.01" />
+            <Field label="Selling Price (PCS)" required error={errors.sellingPrice?.message as string}>
+              <Input {...register("sellingPrice", { required: "Required", valueAsNumber: true, min: 0 })} type="number" step="0.01" error={!!errors.sellingPrice} />
             </Field>
             <Field label="Wholesale Price">
               <Input {...register("wholesalePrice", { valueAsNumber: true })} type="number" step="0.01" />
