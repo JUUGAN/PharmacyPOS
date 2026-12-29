@@ -1,11 +1,11 @@
-import { NavLink, useNavigate } from "react-router-dom";
+import { NavLink, useNavigate, useLocation } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import {
   LayoutDashboard, ShoppingCart, Package,
   BookOpen, BarChart3, ChevronDown, Truck, Settings, LogOut,
   FileText, DollarSign, TrendingDown, Layers, ClipboardList, BoxSelect,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useAuthStore } from "@/stores/authStore";
 import { ROLE_NAV_ACCESS, type Role } from "@/lib/permissions";
 
@@ -103,16 +103,23 @@ const NAV: NavItem[] = [
 ];
 
 function NavGroup({ item }: { item: NavItem }) {
-  const [open, setOpen] = useState(false);
+  const { pathname } = useLocation();
+  const isAnyChildActive = item.children?.some(c => pathname.startsWith(c.href.split("?")[0])) ?? false;
+  const [open, setOpen] = useState(isAnyChildActive);
+
+  useEffect(() => {
+    if (isAnyChildActive) setOpen(true);
+  }, [isAnyChildActive]);
+
   return (
     <div>
       <button
         onClick={() => setOpen(o => !o)}
-        className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-gray-700 hover:bg-gray-100 transition-colors"
+        className={cn("w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors", isAnyChildActive ? "text-primary font-medium hover:bg-primary/10" : "text-gray-700 hover:bg-gray-100")}
       >
-        <item.icon className="h-4 w-4 shrink-0" />
+        <item.icon className={cn("h-4 w-4 shrink-0", isAnyChildActive && "text-primary")} />
         <span className="flex-1 text-left">{item.label}</span>
-        <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
+        <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180", isAnyChildActive && "text-primary")} />
       </button>
       {open && (
         <div className="ml-7 mt-0.5 space-y-0.5">

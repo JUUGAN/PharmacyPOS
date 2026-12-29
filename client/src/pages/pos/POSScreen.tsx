@@ -661,67 +661,103 @@ export default function POSScreen() {
             <ItemSearch onSelect={addItem} categoryId={categoryId} />
           </div>
 
-          {/* Cart items */}
-          <div className="flex-1 overflow-y-auto space-y-2">
+          {/* Cart items — 2-column grid */}
+          <div className="flex-1 overflow-y-auto">
             {cart.length === 0 && (
               <div className="text-center py-16 text-muted-foreground">
                 <ShoppingCart className="h-10 w-10 mx-auto mb-2 opacity-30" />
                 <p>Search for items or select a category above</p>
               </div>
             )}
-            {cart.map((item, idx) => (
-              <div key={item.itemId + idx} className="bg-white rounded-xl border p-3 space-y-2">
-                {/* Row 1: name + total + delete */}
-                <div className="flex items-start gap-2">
-                  <div className="flex-1 min-w-0">
-                    <p className="font-medium text-sm leading-tight">{item.name}</p>
-                    <div className="flex gap-1 items-center mt-0.5 flex-wrap">
-                      <span className="text-xs text-muted-foreground">{item.uom}</span>
-                      {item.itemCode && <span className="text-xs font-mono text-muted-foreground">{item.itemCode}</span>}
-                      {item.requirePrescription && <Badge variant="warning" className="text-xs">Rx</Badge>}
-                      {item.stockOnHand <= item.quantity && <Badge variant="destructive" className="text-xs">Low stock: {item.stockOnHand}</Badge>}
-                      {item.costPrice > 0 && item.unitPrice < item.costPrice && <Badge variant="destructive" className="text-xs">Below cost!</Badge>}
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+              {cart.map((item, idx) => (
+                <div key={item.itemId + idx} className="bg-white rounded-xl border p-3 flex flex-col gap-2">
+                  {/* Top row: name + total + delete */}
+                  <div className="flex items-start gap-1.5">
+                    <div className="flex-1 min-w-0">
+                      <p className="font-semibold text-sm leading-tight truncate" title={item.name}>{item.name}</p>
+                      <div className="flex gap-1 items-center mt-0.5 flex-wrap">
+                        <span className="text-xs text-muted-foreground font-mono">{item.itemCode || item.uom}</span>
+                        {item.requirePrescription && <span className="text-[10px] font-bold bg-amber-100 text-amber-700 px-1 rounded">Rx</span>}
+                        {item.stockOnHand <= item.quantity && <span className="text-[10px] font-bold bg-red-100 text-red-600 px-1 rounded">Low</span>}
+                        {item.costPrice > 0 && item.unitPrice < item.costPrice && <span className="text-[10px] font-bold bg-red-100 text-red-600 px-1 rounded">↓Cost</span>}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="font-bold text-sm text-primary">KES {fmt(item.lineTotal)}</p>
+                      {item.taxAmount > 0 && <p className="text-[10px] text-muted-foreground">VAT {fmt(item.taxAmount)}</p>}
+                    </div>
+                    <button onClick={() => setCart(p => p.filter((_, i) => i !== idx))}
+                      className="shrink-0 text-gray-300 hover:text-red-500 transition-colors mt-0.5">
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Qty stepper — large, prominent */}
+                  <div className="flex items-stretch rounded-xl overflow-hidden border-2 border-primary/30 bg-primary/5 h-11 shadow-sm">
+                    <button
+                      onClick={() => updateQty(idx, item.quantity - 1)}
+                      className="w-11 flex items-center justify-center bg-primary/10 hover:bg-primary/20 active:bg-primary/30 text-primary font-bold text-lg transition-colors shrink-0"
+                    >
+                      <Minus className="h-4 w-4 stroke-[2.5]" />
+                    </button>
+                    <input
+                      type="number" min="1"
+                      value={item.quantity}
+                      onChange={e => updateQty(idx, parseFloat(e.target.value) || 0)}
+                      className="flex-1 min-w-0 text-center text-base font-bold bg-transparent border-x-2 border-primary/20 focus:outline-none focus:bg-white text-primary"
+                    />
+                    <button
+                      onClick={() => updateQty(idx, item.quantity + 1)}
+                      className="w-11 flex items-center justify-center bg-primary hover:bg-primary/90 active:bg-primary/80 text-white font-bold text-lg transition-colors shrink-0"
+                    >
+                      <Plus className="h-4 w-4 stroke-[2.5]" />
+                    </button>
+                  </div>
+
+                  {/* Price + UOM + Discount row */}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {/* UOM */}
+                    {item.uomOptions.length > 1 && (
+                      <select
+                        className="h-9 text-sm font-medium border-2 border-blue-200 bg-blue-50 text-blue-700 rounded-lg px-2 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:border-blue-400 shrink-0"
+                        value={item.uomId} onChange={e => updateUom(idx, e.target.value)}
+                      >
+                        {item.uomOptions.map(o => <option key={o.id} value={o.id}>{o.code} ×{o.factor}</option>)}
+                      </select>
+                    )}
+
+                    {/* Price */}
+                    <div className="flex items-center gap-1 flex-1 min-w-[100px] border-2 border-gray-200 rounded-lg bg-gray-50 px-2 h-9 focus-within:border-primary focus-within:bg-white transition-colors">
+                      <span className="text-xs font-semibold text-gray-400 shrink-0">KES</span>
+                      <input
+                        type="number" min="0" step="0.01"
+                        value={item.unitPrice}
+                        onChange={e => updatePrice(idx, parseFloat(e.target.value) || 0)}
+                        className="flex-1 min-w-0 text-sm font-semibold text-right bg-transparent focus:outline-none"
+                      />
+                    </div>
+
+                    {/* Discount */}
+                    <div className="flex items-center gap-1 border-2 border-amber-200 bg-amber-50 rounded-lg px-2 h-9 w-20 focus-within:border-amber-400 focus-within:bg-white transition-colors shrink-0">
+                      <Tag className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                      <input
+                        type="number" min="0" max="100" step="1" placeholder="0"
+                        value={item.discount || ""}
+                        onChange={e => updateDiscount(idx, parseFloat(e.target.value) || 0)}
+                        title="Discount %"
+                        className="flex-1 min-w-0 w-0 text-sm font-semibold text-right bg-transparent focus:outline-none text-amber-700"
+                      />
+                      <span className="text-xs font-bold text-amber-500 shrink-0">%</span>
                     </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <p className="font-bold text-sm text-primary">KES {fmt(item.lineTotal)}</p>
-                    {item.taxAmount > 0 && <p className="text-xs text-muted-foreground">incl. VAT {fmt(item.taxAmount)}</p>}
-                  </div>
-                  <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0 -mt-0.5" onClick={() => setCart(p => p.filter((_, i) => i !== idx))}><Trash2 className="h-3.5 w-3.5 text-destructive" /></Button>
-                </div>
-                {/* Row 2: qty + price + discount */}
-                <div className="flex items-center gap-2 flex-wrap">
-                  <div className="flex items-center gap-1">
-                    <Button size="icon" variant="outline" className="h-7 w-7" onClick={() => updateQty(idx, item.quantity - 1)}><Minus className="h-3 w-3" /></Button>
-                    <Input className="w-14 h-7 text-center text-sm" type="number" min="1" value={item.quantity}
-                      onChange={e => updateQty(idx, parseFloat(e.target.value) || 0)} />
-                    <Button size="icon" variant="outline" className="h-7 w-7" onClick={() => updateQty(idx, item.quantity + 1)}><Plus className="h-3 w-3" /></Button>
-                  </div>
-                  {item.uomOptions.length > 1 && (
-                    <Select className="h-7 text-xs w-28" value={item.uomId} onChange={e => updateUom(idx, e.target.value)}>
-                      {item.uomOptions.map(o => <option key={o.id} value={o.id}>{o.code} (×{o.factor})</option>)}
-                    </Select>
+
+                  {item.discount > 0 && (
+                    <p className="text-xs font-medium text-emerald-600 -mt-1">Saving KES {fmt(item.quantity * item.unitPrice * item.discount / 100)}</p>
                   )}
-                  <div className="flex items-center gap-1">
-                    <span className="text-xs text-muted-foreground">@</span>
-                    <Input className="w-24 h-7 text-sm text-right" type="number" min="0" step="0.01" value={item.unitPrice}
-                      onChange={e => updatePrice(idx, parseFloat(e.target.value) || 0)} />
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <Tag className="h-3.5 w-3.5 text-muted-foreground" />
-                    <Input
-                      className="w-16 h-7 text-sm text-right" type="number" min="0" max="100" step="1"
-                      placeholder="0%"
-                      value={item.discount || ""}
-                      onChange={e => updateDiscount(idx, parseFloat(e.target.value) || 0)}
-                      title="Discount %"
-                    />
-                    <span className="text-xs text-muted-foreground">%</span>
-                    {item.discount > 0 && <span className="text-xs text-emerald-600 ml-0.5">-KES {fmt(item.quantity * item.unitPrice * item.discount / 100)}</span>}
-                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
 
           {/* Hold bar */}

@@ -45,7 +45,7 @@ function SummaryCard({ label, amount, color, icon }: { label: string; amount: nu
       <div className={`w-10 h-10 rounded-full flex items-center justify-center ${color}`}>{icon}</div>
       <div>
         <p className="text-xs text-gray-500 font-medium">{label}</p>
-        <p className="text-lg font-bold text-gray-800">KSh {amount.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</p>
+        <p className="text-lg font-bold text-gray-800">KSh {amount.toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
       </div>
     </div>
   );
