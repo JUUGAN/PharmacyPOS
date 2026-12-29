@@ -7,13 +7,13 @@ import { DateRangeFilter } from "../../components/DateRangeFilter";
 
 interface Supplier { id: string; code: string; name: string; }
 interface Branch { id: string; name: string; }
-interface SIItem { id: string; itemId: string; quantity: number; unitCost: number; discount: number; taxRate: number; amount: number; batchNo?: string; item: { id: string; name: string; code: string; uom: { code: string } }; }
+interface SIItem { id: string; itemId: string; uomFactor: number; quantity: number; unitCost: number; discount: number; taxRate: number; amount: number; batchNo?: string; item: { id: string; name: string; code: string; uom: { code: string } }; }
 interface SupplierInvoice { id: string; invoiceNo: string; date: string; total: number; paymentStatus: string; items: SIItem[]; supplier?: { name: string }; }
 interface APMemo { id: string; invoiceNo: string; total: number; date: string; supplier?: { name: string }; branch?: { name: string }; baseSI?: { invoiceNo: string }; }
 
 function fmt(n: number) { return n.toLocaleString("en-KE", { minimumFractionDigits: 2 }); }
 
-interface SelectedLine { siItemId: string; itemId: string; batchNo?: string; name: string; uom: string; availableQty: number; unitCost: number; discount: number; taxRate: number; returnQty: number; }
+interface SelectedLine { siItemId: string; itemId: string; uomFactor: number; batchNo?: string; name: string; uom: string; availableQty: number; unitCost: number; discount: number; taxRate: number; returnQty: number; }
 
 function CreateDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
@@ -50,7 +50,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
       setSelectedLines(prev => prev.filter(l => l.siItemId !== siItem.id));
     } else {
       setSelectedLines(prev => [...prev, {
-        siItemId: siItem.id, itemId: siItem.itemId, batchNo: siItem.batchNo,
+        siItemId: siItem.id, itemId: siItem.itemId, uomFactor: siItem.uomFactor ?? 1, batchNo: siItem.batchNo,
         name: siItem.item.name, uom: siItem.item.uom.code,
         availableQty: siItem.quantity, unitCost: siItem.unitCost,
         discount: siItem.discount, taxRate: siItem.taxRate, returnQty: siItem.quantity,
@@ -68,7 +68,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
     setSelectedLines(prev => {
       const existing = new Set(prev.map(l => l.siItemId));
       const toAdd = fullInv.items.filter(i => !existing.has(i.id)).map(i => ({
-        siItemId: i.id, itemId: i.itemId, batchNo: i.batchNo,
+        siItemId: i.id, itemId: i.itemId, uomFactor: i.uomFactor ?? 1, batchNo: i.batchNo,
         name: i.item.name, uom: i.item.uom.code,
         availableQty: i.quantity, unitCost: i.unitCost,
         discount: i.discount, taxRate: i.taxRate, returnQty: i.quantity,
@@ -100,7 +100,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
       supplierId,
       branchId,
       notes: notes || undefined,
-      items: selectedLines.map(l => ({ itemId: l.itemId, quantity: l.returnQty, unitCost: l.unitCost, discount: l.discount, taxRate: l.taxRate, batchNo: l.batchNo })),
+      items: selectedLines.map(l => ({ itemId: l.itemId, uomFactor: l.uomFactor, quantity: l.returnQty, unitCost: l.unitCost, discount: l.discount, taxRate: l.taxRate, batchNo: l.batchNo })),
     });
   }
 

@@ -7,7 +7,7 @@ import { DateRangeFilter } from "../../components/DateRangeFilter";
 
 interface Customer { id: string; code: string; name: string; }
 interface Branch { id: string; name: string; }
-interface InvoiceItem { id: string; itemId: string; quantity: number; unitPrice: number; discount: number; taxRate: number; lineTotal: number; batchNo?: string; item: { id: string; name: string; code: string; uom: { code: string } }; }
+interface InvoiceItem { id: string; itemId: string; uomFactor: number; quantity: number; unitPrice: number; discount: number; taxRate: number; lineTotal: number; batchNo?: string; item: { id: string; name: string; code: string; uom: { code: string } }; }
 interface Invoice { id: string; invoiceNo: string; date: string; total: number; balance: number; paymentStatus: string; items: InvoiceItem[]; customer?: { name: string }; }
 interface ARMemoItem { id: string; quantity: number; unitPrice: number; lineTotal: number; item?: { name: string; code: string; uom?: { code: string } }; }
 interface ARMemo { id: string; invoiceNo: string; total: number; date: string; customer?: { name: string }; branch?: { name: string }; baseInvoice?: { invoiceNo: string }; notes?: string; items?: ARMemoItem[]; }
@@ -16,7 +16,7 @@ function fmt(n: number) { return n.toLocaleString("en-KE", { minimumFractionDigi
 
 // ─── Line selection state per invoice ─────────────────────────────────────────
 
-interface SelectedLine { invoiceItemId: string; itemId: string; batchNo?: string; name: string; uom: string; availableQty: number; unitPrice: number; discount: number; taxRate: number; returnQty: number; }
+interface SelectedLine { invoiceItemId: string; itemId: string; uomFactor: number; batchNo?: string; name: string; uom: string; availableQty: number; unitPrice: number; discount: number; taxRate: number; returnQty: number; }
 
 // ─── Create Dialog ────────────────────────────────────────────────────────────
 
@@ -57,6 +57,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
       setSelectedLines(prev => [...prev, {
         invoiceItemId: invItem.id,
         itemId: invItem.itemId,
+        uomFactor: invItem.uomFactor ?? 1,
         batchNo: invItem.batchNo,
         name: invItem.item.name,
         uom: invItem.item.uom.code,
@@ -92,6 +93,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
     const newLines = fullInv.items.map(item => ({
       invoiceItemId: item.id,
       itemId: item.itemId,
+      uomFactor: item.uomFactor ?? 1,
       batchNo: item.batchNo,
       name: item.item.name,
       uom: item.item.uom.code,
@@ -126,7 +128,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
       branchId,
       customerId: customerId || undefined,
       notes: notes || undefined,
-      items: selectedLines.map(l => ({ itemId: l.itemId, quantity: l.returnQty, unitPrice: l.unitPrice, discount: l.discount, taxRate: l.taxRate, batchNo: l.batchNo })),
+      items: selectedLines.map(l => ({ itemId: l.itemId, uomFactor: l.uomFactor, quantity: l.returnQty, unitPrice: l.unitPrice, discount: l.discount, taxRate: l.taxRate, batchNo: l.batchNo })),
     });
   }
 

@@ -6,6 +6,7 @@ const router = Router();
 
 const CreditMemoItemSchema = z.object({
   itemId: z.string(),
+  uomFactor: z.number().min(0.0001).default(1),
   quantity: z.number().positive(),
   unitPrice: z.number().min(0),
   discount: z.number().min(0).max(100).optional(),
@@ -28,6 +29,7 @@ const APCreditMemoSchema = z.object({
   notes: z.string().optional(),
   items: z.array(z.object({
     itemId: z.string(),
+    uomFactor: z.number().min(0.0001).default(1),
     quantity: z.number().positive(),
     unitCost: z.number().min(0),
     discount: z.number().min(0).optional(),
@@ -108,16 +110,18 @@ router.post("/ar", async (req, res) => {
       if (!wh) continue;
       // Add back to the specific batch if known, otherwise add to a generic return batch
       const batchNo = (line as any).batchNo;
+      const factor = (line as any).uomFactor ?? 1;
+      const baseQty = line.quantity * factor;
       if (batchNo) {
         const existing = await tx.stockBatch.findFirst({ where: { itemId: (line as any).itemId, batchNo, warehouseId: wh.id } });
         if (existing) {
-          await tx.stockBatch.update({ where: { id: existing.id }, data: { quantity: existing.quantity + line.quantity } });
+          await tx.stockBatch.update({ where: { id: existing.id }, data: { quantity: existing.quantity + baseQty } });
         } else {
-          await tx.stockBatch.create({ data: { batchNo, itemId: (line as any).itemId, warehouseId: wh.id, quantity: line.quantity, costPrice: 0 } });
+          await tx.stockBatch.create({ data: { batchNo, itemId: (line as any).itemId, warehouseId: wh.id, quantity: baseQty, costPrice: 0 } });
         }
       }
       await tx.stockMovement.create({
-        data: { type: "RETURN", itemId: (line as any).itemId, warehouseId: wh.id, quantity: line.quantity, reference: invoiceNo, userId, batchNo },
+        data: { type: "RETURN", itemId: (line as any).itemId, warehouseId: wh.id, quantity: baseQty, reference: invoiceNo, userId, batchNo },
       });
     }
     return cm;
@@ -178,7 +182,9 @@ router.post("/ap", async (req, res) => {
       if (itemMeta?.isInventoryItem === false) continue;
       const wh = await tx.warehouse.findFirst({ where: { branchId: data.branchId, isDefault: true } });
       if (!wh) continue;
-      let remaining = item.quantity;
+      const factor = item.uomFactor ?? 1;
+      const baseQty = item.quantity * factor;
+      let remaining = baseQty;
       const batches = await tx.stockBatch.findMany({ where: { itemId: item.itemId, quantity: { gt: 0 }, warehouseId: wh.id }, orderBy: { expiryDate: "asc" } });
       for (const b of batches) {
         if (remaining <= 0) break;
@@ -187,7 +193,7 @@ router.post("/ap", async (req, res) => {
         remaining -= take;
       }
       await tx.stockMovement.create({
-        data: { type: "RETURN", itemId: item.itemId, warehouseId: wh.id, quantity: -item.quantity, reference: invoiceNo, userId },
+        data: { type: "RETURN", itemId: item.itemId, warehouseId: wh.id, quantity: -baseQty, reference: invoiceNo, userId },
       });
     }
     return cm;
