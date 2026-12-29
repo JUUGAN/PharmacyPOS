@@ -65,10 +65,16 @@ function CollectDialog({ invoice, onClose }: { invoice: OpenInvoice; onClose: ()
   const remaining = +(invoice.balance - totalEntered).toFixed(2);
   const change = remaining < 0 ? +Math.abs(remaining).toFixed(2) : 0;
 
+  // Rows that need a reference but don't have one
+  const refErrors = rows.filter(r => {
+    const amt = parseFloat(r.amount) || 0;
+    return amt > 0 && (r.method === "MPESA" || r.method === "CARD") && !r.reference.trim();
+  });
+
   const collect = useMutation({
     mutationFn: (payments: { method: string; amount: number; reference?: string }[]) =>
       api.post(`/cashier/invoices/${invoice.id}/collect`, { payments }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["cashier-open-invoices"] }); onClose(); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["cashier-open-invoices"] }); qc.invalidateQueries({ queryKey: ["cashier-summary"] }); qc.invalidateQueries({ queryKey: ["cashier-current"] }); onClose(); },
   });
 
   function updateRow(i: number, patch: Partial<PayRow>) {
@@ -86,6 +92,7 @@ function CollectDialog({ invoice, onClose }: { invoice: OpenInvoice; onClose: ()
       .map(r => ({ method: r.method, amount: parseFloat(r.amount) || 0, reference: r.reference || undefined }))
       .filter(p => p.amount > 0);
     if (!payments.length) return;
+    if (refErrors.length) return;
     collect.mutate(payments);
   }
 
@@ -103,30 +110,37 @@ function CollectDialog({ invoice, onClose }: { invoice: OpenInvoice; onClose: ()
         <form onSubmit={handleSubmit} className="p-5 space-y-3">
           {/* Payment rows */}
           <div className="space-y-2">
-            {rows.map((row, i) => (
-              <div key={i} className="flex gap-2 items-center">
+            {rows.map((row, i) => {
+              const needsRef = (row.method === "MPESA" || row.method === "CARD") && (parseFloat(row.amount) || 0) > 0;
+              const missingRef = needsRef && !row.reference.trim();
+              return (
+              <div key={i} className="flex gap-2 items-start">
                 <select
                   value={row.method}
                   onChange={e => updateRow(i, { method: e.target.value })}
-                  className="border border-gray-200 rounded-lg px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400 w-28 shrink-0">
+                  className="border border-gray-200 rounded-lg px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400 w-28 shrink-0 mt-0.5">
                   {PAY_METHODS.map(m => <option key={m} value={m}>{m}</option>)}
                 </select>
                 <input
                   type="number" min="0.01" step="any" placeholder="Amount"
                   value={row.amount}
                   onChange={e => updateRow(i, { amount: e.target.value })}
-                  className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400 w-32 text-right shrink-0" />
-                <input
-                  placeholder="Ref / M-Pesa code"
-                  value={row.reference}
-                  onChange={e => updateRow(i, { reference: e.target.value })}
-                  className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400 flex-1 min-w-0" />
+                  className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400 w-32 text-right shrink-0 mt-0.5" />
+                <div className="flex-1 min-w-0">
+                  <input
+                    placeholder={needsRef ? `${row.method === "MPESA" ? "M-Pesa" : "Card"} ref required *` : "Ref / notes"}
+                    value={row.reference}
+                    onChange={e => updateRow(i, { reference: e.target.value })}
+                    className={`w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 ${missingRef ? "border-red-400 focus:ring-red-400 bg-red-50" : "border-gray-200 focus:ring-teal-400"}`} />
+                  {missingRef && <p className="text-xs text-red-500 mt-0.5">{row.method === "MPESA" ? "M-Pesa" : "Card"} reference is required</p>}
+                </div>
                 {rows.length > 1 && (
                   <button type="button" onClick={() => setRows(prev => prev.filter((_, idx) => idx !== i))}
-                    className="text-gray-300 hover:text-red-500 shrink-0"><Trash2 size={15} /></button>
+                    className="text-gray-300 hover:text-red-500 shrink-0 mt-2.5"><Trash2 size={15} /></button>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Add method */}
@@ -165,7 +179,7 @@ function CollectDialog({ invoice, onClose }: { invoice: OpenInvoice; onClose: ()
 
           <div className="flex justify-end gap-3 pt-1">
             <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50">Cancel</button>
-            <button type="submit" disabled={collect.isPending || totalEntered < invoice.balance * 0.999}
+            <button type="submit" disabled={collect.isPending || totalEntered < invoice.balance * 0.999 || refErrors.length > 0}
               className="flex items-center gap-2 px-5 py-2 rounded-lg bg-teal-600 text-white text-sm font-medium hover:bg-teal-700 disabled:opacity-50">
               {collect.isPending ? "Processing…" : <><ChevronRight size={14} /> Collect Payment</>}
             </button>

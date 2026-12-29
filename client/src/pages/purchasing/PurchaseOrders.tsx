@@ -76,6 +76,15 @@ function POEditor({ onClose }: { onClose: () => void }) {
 
   const { lineCount } = computeTotals(lines);
 
+  // Per-line validation
+  const lpoErrors: string[] = [];
+  if (!supplierId) lpoErrors.push("Supplier is required");
+  lines.filter(l => l.itemId).forEach((l, i) => {
+    const label = l.itemName || `Line ${i + 1}`;
+    if (l.qty <= 0) lpoErrors.push(`${label}: quantity must be > 0`);
+    if (l.price <= 0) lpoErrors.push(`${label}: unit cost required`);
+  });
+
   const save = useMutation({
     mutationFn: (body: any) => api.post("/purchase-orders", body),
     onSuccess: (res) => {
@@ -86,7 +95,7 @@ function POEditor({ onClose }: { onClose: () => void }) {
 
   function handleSave() {
     const valid = lines.filter(l => l.itemId);
-    if (!valid.length || !supplierId || !branchId) return;
+    if (!valid.length || !supplierId || !branchId || lpoErrors.length) return;
     save.mutate({
       supplierId, branchId,
       expectedDate: expectedDate || undefined,
@@ -109,7 +118,7 @@ function POEditor({ onClose }: { onClose: () => void }) {
         </div>
         <div className="flex items-center gap-2">
           <button onClick={onClose} className="px-4 py-1.5 text-sm border border-gray-200 bg-white rounded text-gray-600 hover:bg-gray-50">Clear</button>
-          <button onClick={handleSave} disabled={save.isPending || !lineCount || !supplierId}
+          <button onClick={handleSave} disabled={save.isPending || !lineCount || !!lpoErrors.length}
             className="px-5 py-1.5 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50 font-medium">
             {save.isPending ? "Saving…" : "Save LPO"}
           </button>
@@ -194,9 +203,9 @@ function POEditor({ onClose }: { onClose: () => void }) {
           </table>
         </div>
 
-        <DocSummaryBar lines={lines} error={save.isError ? ((save.error as any)?.response?.data?.error ?? "Error saving") : null}>
+        <DocSummaryBar lines={lines} error={lpoErrors[0] ?? (save.isError ? ((save.error as any)?.response?.data?.error ?? "Error saving") : null)}>
           <button onClick={onClose} className="px-5 py-2 border border-gray-200 rounded text-sm text-gray-600 hover:bg-gray-50">Cancel</button>
-          <button onClick={handleSave} disabled={save.isPending || !lineCount || !supplierId}
+          <button onClick={handleSave} disabled={save.isPending || !lineCount || !!lpoErrors.length}
             className="px-5 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50 text-sm font-medium">
             {save.isPending ? "Saving…" : "Save LPO"}
           </button>

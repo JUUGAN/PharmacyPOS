@@ -89,6 +89,16 @@ function SIEditor({ onClose, initialPoId }: { onClose: () => void; initialPoId?:
 
   const { lineCount } = computeTotals(lines);
 
+  // Per-line validation
+  const siErrors: string[] = [];
+  if (!supplierId) siErrors.push("Supplier is required");
+  lines.filter(l => l.itemId).forEach((l, i) => {
+    const label = l.itemName || `Line ${i + 1}`;
+    if (l.qty <= 0) siErrors.push(`${label}: quantity must be > 0`);
+    if (l.price <= 0) siErrors.push(`${label}: unit cost required`);
+    if (!l.batchNo?.trim()) siErrors.push(`${label}: batch number required`);
+  });
+
   const save = useMutation({
     mutationFn: (body: any) => api.post("/supplier-invoices", body),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["supplier-invoices"] }); onClose(); },
@@ -96,7 +106,7 @@ function SIEditor({ onClose, initialPoId }: { onClose: () => void; initialPoId?:
 
   function handleSave() {
     const valid = lines.filter(l => l.itemId);
-    if (!valid.length || !supplierId || !branchId) return;
+    if (!valid.length || !supplierId || !branchId || siErrors.length) return;
     save.mutate({
       supplierId, branchId,
       poId: poId || undefined, date, dueDate: dueDate || undefined, notes: notes || undefined,
@@ -122,7 +132,7 @@ function SIEditor({ onClose, initialPoId }: { onClose: () => void; initialPoId?:
         </div>
         <div className="flex items-center gap-2">
           <button onClick={onClose} className="px-4 py-1.5 text-sm border border-gray-200 bg-white rounded text-gray-600 hover:bg-gray-50">Clear</button>
-          <button onClick={handleSave} disabled={save.isPending || !lineCount || !supplierId}
+          <button onClick={handleSave} disabled={save.isPending || !lineCount || !!siErrors.length}
             className="px-5 py-1.5 text-sm bg-orange-600 text-white rounded hover:bg-orange-700 disabled:opacity-50 font-medium">
             {save.isPending ? "Saving…" : "Save invoice"}
           </button>
@@ -230,9 +240,9 @@ function SIEditor({ onClose, initialPoId }: { onClose: () => void; initialPoId?:
           </table>
         </div>
 
-        <DocSummaryBar lines={lines} error={save.isError ? ((save.error as any)?.response?.data?.error ?? "Error saving") : null}>
+        <DocSummaryBar lines={lines} error={siErrors[0] ?? (save.isError ? ((save.error as any)?.response?.data?.error ?? "Error saving") : null)}>
           <button onClick={onClose} className="px-5 py-2 border border-gray-200 rounded text-sm text-gray-600 hover:bg-gray-50">Cancel</button>
-          <button onClick={handleSave} disabled={save.isPending || !lineCount || !supplierId}
+          <button onClick={handleSave} disabled={save.isPending || !lineCount || !!siErrors.length}
             className="px-5 py-2 bg-orange-600 text-white rounded hover:bg-orange-700 disabled:opacity-50 text-sm font-medium">
             {save.isPending ? "Saving…" : "Save invoice"}
           </button>

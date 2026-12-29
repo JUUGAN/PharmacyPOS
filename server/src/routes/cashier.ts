@@ -115,6 +115,12 @@ router.post("/invoices/:id/collect", async (req, res) => {
   const newBalance = invoice.total - newPaid;
   const paymentStatus = newPaid >= invoice.total ? "PAID" : newPaid > 0 ? "PARTIAL" : "UNPAID";
 
+  // Find open shift for this invoice's branch to record entries
+  const openShift = await prisma.cashierShift.findFirst({
+    where: { status: "OPEN", branchId: invoice.branchId },
+    orderBy: { openedAt: "desc" },
+  });
+
   const result = await prisma.$transaction(async tx => {
     for (const p of data.payments) {
       const payCount = await tx.payment.count();
@@ -128,6 +134,19 @@ router.post("/invoices/:id/collect", async (req, res) => {
           mpesaRef: p.reference,
         },
       });
+      // Record in cashier shift entries so it shows up in the cashier ledger
+      if (openShift) {
+        await tx.cashierEntry.create({
+          data: {
+            shiftId: openShift.id,
+            type: "PAYMENT_IN",
+            method: p.method,
+            amount: p.amount,
+            reference: p.reference,
+            description: `Invoice ${invoice.invoiceNo}`,
+          },
+        });
+      }
     }
     return tx.invoice.update({
       where: { id: invoice.id },
