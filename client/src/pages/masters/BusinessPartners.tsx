@@ -31,8 +31,16 @@ function BpForm({ bp, onClose }: { bp?: BusinessPartner; onClose: () => void }) 
     onError: (e: Error) => toast(e.message, "error"),
   });
 
+  function onSubmit(d: any) {
+    mutation.mutate({
+      ...d,
+      creditLimit: isNaN(d.creditLimit) ? 0 : d.creditLimit,
+      markup: isNaN(d.markup) ? 0 : (d.markup ?? 0),
+    });
+  }
+
   return (
-    <form onSubmit={handleSubmit(d => mutation.mutate(d))} className="space-y-4">
+    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
       <div className="grid grid-cols-2 gap-4">
         <Field label="Code" required error={errors.code?.message}>
           <Input {...register("code", { required: "Required" })} placeholder="Auto-generated" />
