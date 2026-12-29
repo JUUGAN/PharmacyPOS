@@ -93,8 +93,6 @@ export default function GoodsIssue() {
   const [reason, setReason] = useState("");
   const [reference, setReference] = useState("");
   const [lines, setLines] = useState<IssueLine[]>([emptyLine()]);
-  const [postedRef, setPostedRef] = useState<{ reference: string; lines: IssueLine[] } | null>(null);
-
   const { data: viewDoc, isLoading: viewLoading } = useQuery({
     queryKey: ["goods-issue-doc", openRef],
     queryFn: () => api.get(`/inventory/goods-issue/${openRef}`).then(r => r.data),
@@ -110,10 +108,10 @@ export default function GoodsIssue() {
     mutationFn: (payload: object) => api.post("/inventory/goods-issue", payload),
     onSuccess: (res) => {
       toast(`Stock issued — ${res.data.reference}`, "success");
-      setPostedRef({ reference: res.data.reference, lines: [...lines] });
       setLines([emptyLine()]);
       setReference("");
       setReason("");
+      setUrlParams({ open: res.data.reference });
     },
     onError: (e: Error) => toast(e.message, "error"),
   });
@@ -128,7 +126,12 @@ export default function GoodsIssue() {
       try {
         const res = await api.get(`/inventory/goods-issue/batches/${item.id}`, { params: { branchId } });
         const batches: BatchOption[] = res.data;
-        updateLine(i, { batches, loadingBatches: false });
+        // Auto-select if only one batch available
+        if (batches.length === 1) {
+          updateLine(i, { batches, loadingBatches: false, batchNo: batches[0].batchNo, batchCost: batches[0].costPrice, batchAvailable: batches[0].quantity });
+        } else {
+          updateLine(i, { batches, loadingBatches: false });
+        }
       } catch {
         updateLine(i, { loadingBatches: false });
       }
@@ -148,6 +151,7 @@ export default function GoodsIssue() {
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!branchId) { toast("Select a branch", "error"); return; }
+    if (!reason.trim()) { toast("Reason / comments are required", "error"); return; }
     const invalid = lines.find(l => !l.itemId || !l.batchNo || l.quantity <= 0);
     if (invalid) { toast("All lines need an item, batch, and quantity", "error"); return; }
     const overStock = lines.find(l => l.quantity > l.batchAvailable);
@@ -213,27 +217,6 @@ export default function GoodsIssue() {
         </div>
       )}
 
-      {/* Posted summary */}
-      {postedRef && (
-        <div className="bg-orange-50 border border-orange-200 rounded-xl p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="font-semibold text-orange-800">Stock Issued — {postedRef.reference}</p>
-              <p className="text-sm text-orange-700">{postedRef.lines.length} line(s) removed from stock</p>
-            </div>
-            <button type="button" onClick={() => setPostedRef(null)} className="text-orange-700 hover:text-orange-900 text-xs underline">Dismiss</button>
-          </div>
-          <div className="text-sm divide-y divide-orange-100">
-            {postedRef.lines.map((l, i) => (
-              <div key={i} className="flex justify-between py-1">
-                <span>{l.itemName} — Batch {l.batchNo || "—"}</span>
-                <span>Qty {l.quantity} · KES {(l.quantity * l.batchCost).toFixed(2)}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="bg-white rounded-xl border p-4 grid grid-cols-3 gap-4">
           <Field label="Branch" required>
@@ -245,8 +228,8 @@ export default function GoodsIssue() {
           <Field label="Reference No.">
             <Input value={reference} onChange={e => setReference(e.target.value)} placeholder="Auto-generated" />
           </Field>
-          <Field label="Reason / Notes">
-            <Input value={reason} onChange={e => setReason(e.target.value)} placeholder="e.g. Internal use, breakage" />
+          <Field label="Reason / Notes" required>
+            <Input value={reason} onChange={e => setReason(e.target.value)} placeholder="e.g. Internal use, breakage, transfer" />
           </Field>
         </div>
 
@@ -294,7 +277,7 @@ export default function GoodsIssue() {
                         <option value="">Pick batch</option>
                         {line.batches.map(b => (
                           <option key={b.batchNo} value={b.batchNo}>
-                            {b.batchNo} · Qty:{b.quantity.toFixed(0)}
+                            {b.batchNo} · Qty:{b.quantity.toFixed(0)} · Cost:{b.costPrice.toFixed(2)}
                             {b.expiryDate ? ` · Exp:${new Date(b.expiryDate).toLocaleDateString("en-GB", { month: "short", year: "2-digit" })}` : ""}
                           </option>
                         ))}

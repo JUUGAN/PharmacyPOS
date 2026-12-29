@@ -103,7 +103,6 @@ export default function GoodsReceipt() {
   const [reference, setReference] = useState("");
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState<ReceiptLine[]>([emptyLine()]);
-  const [postedRef, setPostedRef] = useState<{ reference: string; lines: ReceiptLine[] } | null>(null);
 
   const { data: viewDoc, isLoading: viewLoading } = useQuery({
     queryKey: ["goods-receipt-doc", openRef],
@@ -120,10 +119,10 @@ export default function GoodsReceipt() {
     mutationFn: (payload: object) => api.post("/inventory/goods-receipt", payload),
     onSuccess: (res) => {
       toast(`Stock received — ${res.data.reference}`, "success");
-      setPostedRef({ reference: res.data.reference, lines: [...lines] });
       setLines([emptyLine()]);
       setReference("");
       setNotes("");
+      setUrlParams({ open: res.data.reference });
     },
     onError: (e: Error) => toast(e.message, "error"),
   });
@@ -146,13 +145,18 @@ export default function GoodsReceipt() {
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!branchId) { toast("Select a branch", "error"); return; }
+    if (!notes.trim()) { toast("Comments / notes are required", "error"); return; }
+    const noCost = lines.find(l => l.itemId && l.unitCost <= 0);
+    if (noCost) { toast(`Unit cost is required for "${noCost.itemName || "an item"}"`, "error"); return; }
+    const noBatch = lines.find(l => l.itemId && l.isBatchManaged && !l.batchNo.trim());
+    if (noBatch) { toast(`Batch number is required for "${noBatch.itemName || "an item"}"`, "error"); return; }
     const invalid = lines.find(l => !l.itemId || l.quantity <= 0);
     if (invalid) { toast("All lines need an item and quantity", "error"); return; }
 
     mutation.mutate({
       branchId,
       reference: reference || undefined,
-      notes: notes || undefined,
+      notes,
       items: lines.map(l => ({
         itemId: l.itemId,
         uomFactor: l.uomFactor,
@@ -212,27 +216,6 @@ export default function GoodsReceipt() {
         </div>
       )}
 
-      {/* Posted summary */}
-      {postedRef && (
-        <div className="bg-green-50 border border-green-200 rounded-xl p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="font-semibold text-green-800">Stock Posted — {postedRef.reference}</p>
-              <p className="text-sm text-green-700">{postedRef.lines.length} line(s) received into stock</p>
-            </div>
-            <button type="button" onClick={() => setPostedRef(null)} className="text-green-700 hover:text-green-900 text-xs underline">Dismiss</button>
-          </div>
-          <div className="text-sm divide-y divide-green-100">
-            {postedRef.lines.map((l, i) => (
-              <div key={i} className="flex justify-between py-1">
-                <span>{l.itemName} — {l.uomLabel}</span>
-                <span>Qty {l.quantity} · KES {(l.quantity * l.unitCost).toFixed(2)}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
       <form onSubmit={handleSubmit} className="space-y-4">
         {/* Header */}
         <div className="bg-white rounded-xl border p-4 grid grid-cols-3 gap-4">
@@ -245,8 +228,8 @@ export default function GoodsReceipt() {
           <Field label="Reference No.">
             <Input value={reference} onChange={e => setReference(e.target.value)} placeholder="Auto-generated if blank" />
           </Field>
-          <Field label="Notes">
-            <Input value={notes} onChange={e => setNotes(e.target.value)} placeholder="Optional notes" />
+          <Field label="Notes / Comments" required>
+            <Input value={notes} onChange={e => setNotes(e.target.value)} placeholder="e.g. Supplier, delivery note ref, reason for receipt" />
           </Field>
         </div>
 
@@ -304,10 +287,14 @@ export default function GoodsReceipt() {
                   </div>
                   <div className="col-span-2">
                     <Input
-                      type="number" min="0" step="0.01" placeholder="Unit Cost"
-                      value={line.unitCost}
+                      type="number" min="0.01" step="0.01" placeholder="Unit Cost *"
+                      value={line.unitCost || ""}
                       onChange={e => updateLine(i, { unitCost: parseFloat(e.target.value) || 0 })}
+                      className={line.itemId && line.unitCost <= 0 ? "border-red-400 ring-1 ring-red-300" : ""}
                     />
+                    {line.itemId && line.unitCost <= 0 && (
+                      <p className="text-xs text-red-500 mt-0.5">Required</p>
+                    )}
                   </div>
                   <div className="col-span-1 text-right text-sm font-medium text-muted-foreground">
                     {(line.quantity * line.unitCost).toLocaleString("en-KE", { minimumFractionDigits: 2 })}
@@ -322,14 +309,20 @@ export default function GoodsReceipt() {
                   </div>
                 </div>
 
-                {/* Row 2: Batch + Expiry (only if batch managed) */}
-                {line.isBatchManaged && (
+                {/* Row 2: Batch + Expiry */}
+                {line.itemId && (
                   <div className="grid grid-cols-3 gap-2 ml-0">
-                    <Input
-                      placeholder="Batch No."
-                      value={line.batchNo}
-                      onChange={e => updateLine(i, { batchNo: e.target.value })}
-                    />
+                    <div>
+                      <Input
+                        placeholder={line.isBatchManaged ? "Batch No. *" : "Batch No."}
+                        value={line.batchNo}
+                        onChange={e => updateLine(i, { batchNo: e.target.value })}
+                        className={line.isBatchManaged && !line.batchNo ? "border-amber-400 ring-1 ring-amber-300" : ""}
+                      />
+                      {line.isBatchManaged && !line.batchNo && (
+                        <p className="text-xs text-amber-600 mt-0.5">Required</p>
+                      )}
+                    </div>
                     <DatePicker
                       placeholder="Expiry Date"
                       value={line.expiryDate}
