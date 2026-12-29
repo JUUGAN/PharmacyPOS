@@ -802,10 +802,10 @@ export default function POSScreen() {
                     const minPrice = customerMarkup > 0 ? costPerUom * (1 + customerMarkup / 100) : 0;
                     const belowMin = minPrice > 0 && item.unitPrice < minPrice;
                     return (
-                      <div className="flex items-center gap-3 text-xs -mt-1 flex-wrap">
-                        <span className="text-gray-400">Cost: KES {fmt(costPerUom)}</span>
-                        <span className={margin < 0 ? "text-red-500 font-semibold" : "text-gray-500"}>Margin: {margin.toFixed(1)}%</span>
-                        {minPrice > 0 && <span className={`font-semibold ${belowMin ? "text-red-600" : "text-blue-500"}`}>Min: KES {fmt(minPrice)}</span>}
+                      <div className="flex items-center gap-3 text-sm -mt-1 flex-wrap">
+                        <span className="text-gray-500 font-medium">Cost: KES {fmt(costPerUom)}</span>
+                        <span className={`font-semibold ${margin < 0 ? "text-red-500" : "text-gray-600"}`}>Margin: {margin.toFixed(1)}%</span>
+                        {minPrice > 0 && <span className={`font-bold ${belowMin ? "text-red-600" : "text-blue-600"}`}>Min: KES {fmt(minPrice)}</span>}
                       </div>
                     );
                   })()}
