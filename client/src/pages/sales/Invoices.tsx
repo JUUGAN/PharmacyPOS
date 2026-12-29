@@ -18,6 +18,7 @@ interface InvoiceItem {
   taxRate: number;
   lineTotal: number;
   batchNo?: string;
+  uom?: { code: string };
   item?: { id: string; name: string; code: string; uom?: { code: string } };
 }
 
@@ -298,7 +299,7 @@ function InvoiceDetailDialog({ inv, onClose, onRefresh }: { inv: Invoice; onClos
                     <button onClick={() => navigate(`/reports/stock-ledger?item=${it.item?.id}`, { state: { returnTo: `/sales/invoices?open=${full.invoiceNo}`, returnLabel: "Invoice" } })} className="text-left text-teal-700 hover:underline font-medium">{it.item?.name}</button>
                   </td>
                   <td className="px-3 py-2 text-gray-400 text-xs font-mono">{it.item?.code}</td>
-                  <td className="px-3 py-2 text-gray-500">{it.item?.uom?.code}</td>
+                  <td className="px-3 py-2 text-gray-500">{it.uom?.code ?? it.item?.uom?.code}</td>
                   <td className="px-3 py-2 text-right">{it.quantity}</td>
                   <td className="px-3 py-2 text-right">{fmt(it.unitPrice)}</td>
                   <td className="px-3 py-2 text-right font-medium">{fmt(it.lineTotal)}</td>

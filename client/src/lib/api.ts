@@ -35,6 +35,7 @@ export const fetcher = (url: string) => api.get(url).then(r => r.data);
 export interface Branch {
   id: string; code: string; name: string; address?: string;
   phone?: string; email?: string; county?: string; isHQ: boolean; isActive: boolean;
+  posPaymentsEnabled: boolean;
   _count?: { users: number; warehouses: number };
 }
 

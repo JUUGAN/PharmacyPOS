@@ -12,6 +12,7 @@ const BranchSchema = z.object({
   email: z.string().email().optional().or(z.literal("")),
   county: z.string().optional(),
   isHQ: z.boolean().optional(),
+  posPaymentsEnabled: z.boolean().optional(),
 });
 
 router.get("/", async (req, res) => {

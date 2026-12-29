@@ -38,14 +38,19 @@ interface NavItem {
 const NAV: NavItem[] = [
   { label: "Dashboard",  icon: LayoutDashboard, href: "/",        navKey: "dashboard" },
   { label: "POS",        icon: ShoppingCart,    href: "/pos",     navKey: "pos" },
-  { label: "Cashier",    icon: DollarSign,      href: "/cashier", navKey: "cashier" },
+  {
+    label: "Cashier", icon: DollarSign, navKey: "cashier",
+    children: [
+      { label: "Cashier",          href: "/cashier" },
+      { label: "Payment Register", href: "/sales/payments" },
+    ],
+  },
   {
     label: "Sales", icon: FileText, navKey: "sales",
     children: [
-      { label: "Quotations", href: "/sales/quotations" },
-      { label: "Invoices",        href: "/sales/invoices" },
+      { label: "Quotations",       href: "/sales/quotations" },
+      { label: "Invoices",         href: "/sales/invoices" },
       { label: "A/R Credit Memos", href: "/sales/ar-credit-memos" },
-      { label: "Payments",         href: "/sales/payments" },
     ],
   },
   {
@@ -87,6 +92,7 @@ const NAV: NavItem[] = [
     label: "Reports", icon: BarChart3, navKey: "reports",
     children: [
       { label: "General Ledger",    href: "/reports/general-ledger", section: "Financials" },
+      { label: "Payment Register",  href: "/sales/payments" },
       { label: "Customer Statement", href: "/sales/customer-statement" },
       { label: "Asset Register",    href: "/reports/asset-register" },
       { label: "Daily Sales",       href: "/reports/daily",          section: "Sales" },

@@ -49,10 +49,11 @@ model Branch {
   phone            String?
   email            String?
   county           String?
-  isHQ             Boolean           @default(false)
-  isActive         Boolean           @default(true)
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
+  isHQ                Boolean           @default(false)
+  isActive             Boolean           @default(true)
+  posPaymentsEnabled   Boolean           @default(true)
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
   users            User[]
   warehouses       Warehouse[]
   invoices         Invoice[]
@@ -147,6 +148,7 @@ model UnitOfMeasure {
   uomGroupLines    UomGroupLine[]
   uomGroupBase     UomGroup[]       @relation("GroupBase")
   quotationLines   QuotationLine[]
+  invoiceItems     InvoiceItem[]    @relation("InvoiceItemUom")
 }
 
 // UomGroup: a named set of alternate UoMs all expressed relative to one base UoM.
@@ -600,13 +602,14 @@ model Invoice {
 }
 
 model InvoiceItem {
-  id        String  @id @default(cuid())
+  id        String         @id @default(cuid())
   invoiceId String
-  invoice   Invoice @relation(fields: [invoiceId], references: [id])
+  invoice   Invoice        @relation(fields: [invoiceId], references: [id])
   itemId    String
-  item      Item    @relation(fields: [itemId], references: [id])
+  item      Item           @relation(fields: [itemId], references: [id])
   uomId     String?
-  uomFactor Float   @default(1)
+  uom       UnitOfMeasure? @relation("InvoiceItemUom", fields: [uomId], references: [id])
+  uomFactor Float          @default(1)
   quantity  Float
   unitPrice Float
   discount  Float   @default(0)

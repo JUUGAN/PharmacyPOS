@@ -406,7 +406,7 @@ export default function POSScreen() {
 
   // Payment state
   const [paymentOpen, setPaymentOpen] = useState(false);
-  const [payments, setPayments] = useState<{ method: string; amount: number; mpesaRef?: string; claimNo?: string; memberNo?: string; insuranceId?: string }[]>([{ method: "CASH", amount: 0 }]);
+  const [payments, setPayments] = useState<{ method: string; amount: number; mpesaRef?: string; cardRef?: string; claimNo?: string; memberNo?: string; insuranceId?: string }[]>([{ method: "CASH", amount: 0 }]);
 
   // Post-sale state
   const [receiptInvoice, setReceiptInvoice] = useState<Invoice | null>(null);
@@ -463,6 +463,8 @@ export default function POSScreen() {
   });
   const prescriptionError = needsPrescription && !prescriptionNo.trim() ? "Rx number is required for items in this sale" : null;
   const hasCartErrors = Object.keys(itemErrors).length > 0 || !!prescriptionError;
+  const posPaymentsEnabled = defaultBranch?.posPaymentsEnabled !== false;
+  const hasPaymentRefErrors = payments.some(p => p.method === "CARD" && p.amount > 0 && !p.cardRef?.trim());
 
   // Add item to cart
   const addItem = useCallback((item: any) => {
@@ -568,7 +570,12 @@ export default function POSScreen() {
       doctorName: doctorName || undefined,
       invoiceDiscount: invoiceDiscount > 0 ? invoiceDiscount : undefined,
       items: cart.map(c => ({ itemId: c.itemId, uomId: c.uomId, uomFactor: c.uomFactor ?? 1, quantity: c.quantity, unitPrice: c.unitPrice, discount: c.discount, taxRate: c.taxRate, batchNo: c.batchNo })),
-      payments: payments.filter(p => p.amount > 0),
+      payments: payments.filter(p => p.amount > 0).map(p => ({
+        method: p.method, amount: p.amount,
+        mpesaRef: p.mpesaRef,
+        chequeNo: p.cardRef,
+        claimNo: p.claimNo, memberNo: p.memberNo, insuranceId: p.insuranceId,
+      })),
     }).then(r => r.data as Invoice),
     onSuccess: (inv) => {
       setReceiptInvoice(inv);
@@ -870,10 +877,17 @@ export default function POSScreen() {
                 })}
               </div>
             )}
-            <Button size="lg" className="w-full" disabled={cart.length === 0 || hasCartErrors}
-              onClick={() => { setPayments([{ method: "CASH", amount: grandTotal }]); setPaymentOpen(true); }}>
-              <CreditCard className="h-4 w-4" />Proceed to Payment
-            </Button>
+            {posPaymentsEnabled ? (
+              <Button size="lg" className="w-full" disabled={cart.length === 0 || hasCartErrors}
+                onClick={() => { setPayments([{ method: "CASH", amount: grandTotal }]); setPaymentOpen(true); }}>
+                <CreditCard className="h-4 w-4" />Proceed to Payment
+              </Button>
+            ) : (
+              <Button size="lg" className="w-full" loading={submitSale.isPending} disabled={cart.length === 0 || hasCartErrors}
+                onClick={() => { setPayments([]); submitSale.mutate(); }}>
+                <CreditCard className="h-4 w-4" />Post Invoice
+              </Button>
+            )}
           </div>
         </div>
       </div>
@@ -923,6 +937,19 @@ export default function POSScreen() {
                   <MpesaPanel amount={p.amount || grandTotal} reference={`POS-${Date.now()}`}
                     onConfirmed={ref => setPayments(prev => prev.map((pp, ii) => ii === i ? { ...pp, mpesaRef: ref } : pp))} />
                 )}
+                {p.method === "CARD" && (
+                  <div className="mt-1 ml-1">
+                    <Input
+                      placeholder="Card / POS terminal reference *"
+                      value={p.cardRef ?? ""}
+                      onChange={e => setPayments(prev => prev.map((pp, ii) => ii === i ? { ...pp, cardRef: e.target.value } : pp))}
+                      className={`text-sm ${(parseFloat(String(p.amount)) > 0 && !p.cardRef?.trim()) ? "border-red-400 bg-red-50" : ""}`}
+                    />
+                    {(parseFloat(String(p.amount)) > 0 && !p.cardRef?.trim()) && (
+                      <p className="text-xs text-red-500 mt-0.5">Card reference is required</p>
+                    )}
+                  </div>
+                )}
                 {p.method === "INSURANCE" && (
                   <div className="mt-2 ml-1 p-3 bg-blue-50 border border-blue-200 rounded-lg space-y-2">
                     <div className="grid grid-cols-2 gap-2">
@@ -960,7 +987,7 @@ export default function POSScreen() {
           </div>
 
           <Button className="w-full" size="lg" loading={submitSale.isPending}
-            disabled={totalPaid < grandTotal - 0.01}
+            disabled={totalPaid < grandTotal - 0.01 || hasPaymentRefErrors}
             onClick={() => submitSale.mutate()}>
             Post Sale
           </Button>

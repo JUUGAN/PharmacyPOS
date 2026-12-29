@@ -169,7 +169,7 @@ router.get("/:id", async (req, res) => {
     include: {
       customer: true,
       branch: true,
-      items: { include: { item: { include: { uom: true } } } },
+      items: { include: { item: { include: { uom: true } }, uom: true } },
       payments: true,
       baseInvoice: { select: { id: true, invoiceNo: true, type: true } },
       creditMemos: { select: { id: true, invoiceNo: true, total: true, date: true, status: true } },

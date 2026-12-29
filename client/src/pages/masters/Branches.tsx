@@ -6,13 +6,13 @@ import api from "@/lib/api";
 import type { Branch } from "@/lib/api";
 import { useForm } from "react-hook-form";
 
-type FormData = Omit<Branch, "id" | "isActive" | "_count" | "isHQ"> & { isHQ: boolean };
+type FormData = Omit<Branch, "id" | "isActive" | "_count" | "isHQ" | "posPaymentsEnabled"> & { isHQ: boolean; posPaymentsEnabled: boolean };
 
 function BranchForm({ branch, onClose }: { branch?: Branch; onClose: () => void }) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<FormData>({
-    defaultValues: branch ? { code: branch.code, name: branch.name, address: branch.address ?? "", phone: branch.phone ?? "", email: branch.email ?? "", county: branch.county ?? "", isHQ: branch.isHQ } : { isHQ: false },
+    defaultValues: branch ? { code: branch.code, name: branch.name, address: branch.address ?? "", phone: branch.phone ?? "", email: branch.email ?? "", county: branch.county ?? "", isHQ: branch.isHQ, posPaymentsEnabled: branch.posPaymentsEnabled ?? true } : { isHQ: false, posPaymentsEnabled: true },
   });
 
   const mutation = useMutation({
@@ -40,6 +40,10 @@ function BranchForm({ branch, onClose }: { branch?: Branch; onClose: () => void 
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" {...register("isHQ")} className="rounded" />
         This is the headquarters branch
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" {...register("posPaymentsEnabled")} className="rounded" />
+        Allow cashiers to collect payment at POS (uncheck to post invoice only — cashier collects separately)
       </label>
       <div className="flex justify-end gap-2 pt-2">
         <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
