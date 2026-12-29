@@ -501,8 +501,8 @@ export default function POSScreen() {
   }, [insuranceMode]);
 
   const updateQty = (idx: number, qty: number) => {
-    if (qty <= 0) { setCart(prev => prev.filter((_, i) => i !== idx)); return; }
-    setCart(prev => { const u = [...prev]; const c = u[idx]; u[idx] = { ...c, quantity: qty, ...calcLine({ ...c, quantity: qty }) }; return u; });
+    const safe = Math.max(1, qty);
+    setCart(prev => { const u = [...prev]; const c = u[idx]; u[idx] = { ...c, quantity: safe, ...calcLine({ ...c, quantity: safe }) }; return u; });
   };
 
   const updatePrice = (idx: number, price: number) => {
@@ -736,7 +736,7 @@ export default function POSScreen() {
                     <input
                       type="number" min="1"
                       value={item.quantity}
-                      onChange={e => updateQty(idx, parseFloat(e.target.value) || 0)}
+                      onChange={e => { if (e.target.value !== "") updateQty(idx, parseFloat(e.target.value) || 1); }}
                       className="flex-1 min-w-0 text-center text-base font-bold bg-transparent border-x-2 border-primary/20 focus:outline-none focus:bg-white text-primary"
                     />
                     <button
