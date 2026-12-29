@@ -13,7 +13,7 @@ function BpForm({ bp, onClose }: { bp?: BusinessPartner; onClose: () => void }) 
   const { toast } = useToast();
   const qc = useQueryClient();
   const { register, handleSubmit, setValue, watch, formState: { errors, isSubmitting } } = useForm<Omit<BusinessPartner, "id" | "isActive">>({
-    defaultValues: bp ?? { type: "CUSTOMER", creditLimit: 0, balance: 0 },
+    defaultValues: bp ?? { type: "CUSTOMER", creditLimit: 0, balance: 0, markup: 0, useMarkup: false },
   });
   const selectedType = watch("type");
 
@@ -60,6 +60,18 @@ function BpForm({ bp, onClose }: { bp?: BusinessPartner; onClose: () => void }) 
       </div>
       <Field label="Address"><Input {...register("address")} /></Field>
       <Field label="Credit Limit (KES)"><Input {...register("creditLimit", { valueAsNumber: true })} type="number" min="0" /></Field>
+      {(selectedType === "CUSTOMER" || selectedType === "BOTH") && (
+        <div className="border border-blue-100 rounded-lg p-3 bg-blue-50 space-y-2">
+          <p className="text-xs font-semibold text-blue-700 uppercase tracking-wide">Pricing / Markup</p>
+          <div className="flex items-center gap-3">
+            <input type="checkbox" id="useMarkup" {...register("useMarkup")} className="h-4 w-4 rounded border-gray-300" />
+            <label htmlFor="useMarkup" className="text-sm text-gray-700">Enforce minimum selling price (use markup)</label>
+          </div>
+          <Field label="Markup % (from cost price)">
+            <Input {...register("markup", { valueAsNumber: true })} type="number" min="0" step="0.01" placeholder="e.g. 20 = minimum 20% above cost" />
+          </Field>
+        </div>
+      )}
       <Field label="Notes"><Input {...register("notes")} /></Field>
       <div className="flex justify-end gap-2 pt-2">
         <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>

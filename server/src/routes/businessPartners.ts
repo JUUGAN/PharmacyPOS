@@ -18,6 +18,8 @@ const BpSchema = z.object({
   kraPin: z.string().optional(),
   nhifNo: z.string().optional(),
   creditLimit: z.number().min(0).optional(),
+  markup: z.number().min(0).optional(),
+  useMarkup: z.boolean().optional(),
   notes: z.string().optional(),
 });
 

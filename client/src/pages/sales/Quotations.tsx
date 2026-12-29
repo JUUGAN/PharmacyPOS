@@ -96,6 +96,15 @@ function QuotEditor({ existing, onClose }: { existing?: Quotation; onClose: () =
     !customerQ || c.name.toLowerCase().includes(customerQ.toLowerCase()) || c.code.toLowerCase().includes(customerQ.toLowerCase())
   ).slice(0, 12);
 
+  const customerMarkup: number = (selectedCustomer as any)?.useMarkup && (selectedCustomer as any)?.markup ? (selectedCustomer as any).markup : 0;
+  const hasMarkupErrors = customerMarkup > 0 && lines.some(l => l.itemId && l.costPrice > 0 && l.price < l.costPrice * l.uomFactor * (1 + customerMarkup / 100));
+
+  const [flashItemId, setFlashItemId] = useState<string | null>(null);
+  function handleDuplicate(itemId: string) {
+    setFlashItemId(itemId);
+    setTimeout(() => setFlashItemId(null), 1200);
+  }
+
   const save = useMutation({
     mutationFn: (body: any) => existing ? api.put(`/quotations/${existing.id}`, body) : api.post("/quotations", body),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["quotations"] }); onClose(); },
@@ -128,7 +137,8 @@ function QuotEditor({ existing, onClose }: { existing?: Quotation; onClose: () =
         </div>
         <div className="flex items-center gap-2">
           <button onClick={onClose} className="px-4 py-1.5 text-sm border border-gray-200 bg-white rounded text-gray-600 hover:bg-gray-50">Clear</button>
-          <button onClick={handleSave} disabled={save.isPending || !lineCount}
+          <button onClick={handleSave} disabled={save.isPending || !lineCount || hasMarkupErrors}
+            title={hasMarkupErrors ? "One or more lines are below the customer's minimum price" : undefined}
             className="px-5 py-1.5 text-sm bg-red-600 text-white rounded hover:bg-red-700 disabled:opacity-50 font-medium">
             {save.isPending ? "Saving…" : "Save quotation"}
           </button>
@@ -224,15 +234,16 @@ function QuotEditor({ existing, onClose }: { existing?: Quotation; onClose: () =
             <thead className="bg-gray-50 border-b border-gray-200">{AR_COLS}</thead>
             <tbody>
               {lines.length === 0 ? (
-                <tr><td colSpan={10} className="text-center py-10 text-gray-400 text-sm">Scan or search for an item to add it.</td></tr>
+                <tr><td colSpan={11} className="text-center py-10 text-gray-400 text-sm">Scan or search for an item to add it.</td></tr>
               ) : (
                 lines.map((l, i) => (
-                  <ARLineRow key={l._key} lineNum={i + 1} line={l}
+                  <ARLineRow key={l._key} lineNum={i + 1} line={l} markup={customerMarkup} flash={l.itemId === flashItemId}
                     onUpdate={updated => setLines(prev => prev.map(x => x._key === updated._key ? updated : x))}
                     onRemove={() => setLines(prev => prev.filter(x => x._key !== l._key))} />
                 ))
               )}
-              <AddItemRow onAdd={newLine => setLines(prev => [...prev, newLine])} colSpan={10} />
+              <AddItemRow onAdd={newLine => setLines(prev => [...prev, newLine])} colSpan={11}
+                existingLines={lines} onDuplicate={handleDuplicate} />
             </tbody>
           </table>
         </div>

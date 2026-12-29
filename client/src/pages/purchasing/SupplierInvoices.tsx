@@ -60,6 +60,8 @@ function SIEditor({ onClose, initialPoId }: { onClose: () => void; initialPoId?:
   const [supplierQ, setSupplierQ] = useState("");
   const [showSupplierDrop, setShowSupplierDrop] = useState(false);
   const [lines, setLines] = useState<DocLine[]>([]);
+  const [flashItemId, setFlashItemId] = useState<string | null>(null);
+  function handleDuplicate(itemId: string) { setFlashItemId(itemId); setTimeout(() => setFlashItemId(null), 1200); }
 
   useEffect(() => { if (!branchId && branches?.[0]?.id) setBranchId(branches[0].id); }, [branches?.[0]?.id]);
 
@@ -228,14 +230,15 @@ function SIEditor({ onClose, initialPoId }: { onClose: () => void; initialPoId?:
             </thead>
             <tbody>
               {lines.length === 0
-                ? <tr><td colSpan={11} className="text-center py-10 text-gray-400 text-sm">Search for items to add to this invoice.</td></tr>
+                ? <tr><td colSpan={12} className="text-center py-10 text-gray-400 text-sm">Search for items to add to this invoice.</td></tr>
                 : lines.map((l, i) => (
-                  <APLineRow key={l._key} lineNum={i + 1} line={l}
+                  <APLineRow key={l._key} lineNum={i + 1} line={l} flash={l.itemId === flashItemId}
                     onUpdate={updated => setLines(prev => prev.map(x => x._key === updated._key ? updated : x))}
                     onRemove={() => setLines(prev => prev.filter(x => x._key !== l._key))}
                     showBatch={true} />
                 ))}
-              <AddItemRow onAdd={newLine => setLines(prev => [...prev, { ...newLine, taxRate: 16 }])} forPurchase colSpan={11} />
+              <AddItemRow onAdd={newLine => setLines(prev => [...prev, { ...newLine, taxRate: 16 }])} forPurchase colSpan={12}
+                existingLines={lines} onDuplicate={handleDuplicate} />
             </tbody>
           </table>
         </div>

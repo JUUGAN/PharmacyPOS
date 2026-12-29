@@ -45,8 +45,9 @@ export function computeLine(l: DocLine): { lineTotal: number; margin: number } {
   const discAmt = gross * (l.discount / 100);
   const lineTotal = +(gross - discAmt).toFixed(2);
   const costPerUom = l.costPrice * l.uomFactor;
-  const margin = l.price > 0 && costPerUom > 0
-    ? +((l.price - costPerUom) / l.price * 100).toFixed(1)
+  // margin = profit / cost (markup %)
+  const margin = costPerUom > 0
+    ? +((l.price - costPerUom) / costPerUom * 100).toFixed(1)
     : 0;
   return { lineTotal, margin };
 }
@@ -66,15 +67,26 @@ export function computeTotals(lines: DocLine[]): { lineCount: number; totalBefor
 
 // ─── AR Line Row (Quotation, Invoice, Credit Memo) ────────────────────────────
 
-export function ARLineRow({ lineNum, line, onUpdate, onRemove }: {
-  lineNum: number; line: DocLine; onUpdate: (l: DocLine) => void; onRemove: () => void;
+export function ARLineRow({ lineNum, line, onUpdate, onRemove, markup = 0, flash = false }: {
+  lineNum: number; line: DocLine; onUpdate: (l: DocLine) => void; onRemove: () => void; markup?: number; flash?: boolean;
 }) {
+  const rowRef = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    if (flash && rowRef.current) {
+      rowRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [flash]);
+
   const { lineTotal, margin } = computeLine(line);
   const availableInUom = line.uomFactor > 1 ? +(line.available / line.uomFactor).toFixed(2) : line.available;
   const low = availableInUom < line.qty && line.qty > 0;
+  const costPerUom = line.costPrice * line.uomFactor;
+  const minPrice = markup > 0 && costPerUom > 0 ? +(costPerUom * (1 + markup / 100)).toFixed(2) : 0;
+  const belowMin = minPrice > 0 && line.price < minPrice;
 
   return (
-    <tr className="border-b border-gray-100 hover:bg-gray-50/60 group">
+    <tr ref={rowRef} data-item-id={line.itemId}
+      className={`border-b border-gray-100 hover:bg-gray-50/60 group transition-colors ${flash ? "bg-amber-100" : ""}`}>
       <td className="px-2 py-2 text-xs text-gray-400 text-center select-none">{lineNum}</td>
       <td className="px-3 py-2 min-w-[180px]">
         <span className="font-mono text-xs text-teal-700 font-semibold tracking-tight">{line.itemCode}</span>
@@ -104,10 +116,18 @@ export function ARLineRow({ lineNum, line, onUpdate, onRemove }: {
             : <option value={line.uomId}>{line.uomCode || "PCS"}</option>}
         </select>
       </td>
+      {/* Current cost (read-only reference) */}
+      <td className="px-2 py-2 text-right whitespace-nowrap">
+        {costPerUom > 0
+          ? <span className="text-xs text-gray-500">{costPerUom.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</span>
+          : <span className="text-xs text-gray-300">—</span>}
+        {minPrice > 0 && <div className="text-xs text-blue-500 font-medium">Min: {minPrice.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</div>}
+      </td>
       <td className="px-2 py-2 text-right">
         <input type="number" min="0" step="any" value={line.price}
           onChange={e => onUpdate({ ...line, price: Math.max(0, +e.target.value || 0) })}
-          className="w-24 border border-gray-200 rounded px-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-teal-400" />
+          className={`w-24 border rounded px-2 py-1 text-sm text-right focus:outline-none focus:ring-1 ${belowMin ? "border-red-400 bg-red-50 focus:ring-red-400" : "border-gray-200 focus:ring-teal-400"}`} />
+        {belowMin && <div className="text-xs text-red-500 mt-0.5">Below min</div>}
       </td>
       <td className="px-2 py-2 text-right">
         <input type="number" min="0" max="100" step="0.01" value={line.discount}
@@ -118,8 +138,8 @@ export function ARLineRow({ lineNum, line, onUpdate, onRemove }: {
         {lineTotal.toLocaleString("en-KE", { minimumFractionDigits: 2 })}
       </td>
       <td className="px-3 py-2 text-right text-sm whitespace-nowrap">
-        {margin > 0
-          ? <span className={margin < 10 ? "text-red-500" : margin < 20 ? "text-amber-500" : "text-green-600"}>{margin}%</span>
+        {margin !== 0
+          ? <span className={margin < 0 ? "text-red-600 font-semibold" : margin < 15 ? "text-amber-500" : "text-green-600"}>{margin}%</span>
           : <span className="text-gray-400">—</span>}
       </td>
       <td className="px-2 py-2">
@@ -138,23 +158,33 @@ export const AR_COLS = (
     <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-center w-20">AVAILABLE</th>
     <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-20">QUANTITY</th>
     <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-left w-24">UOM</th>
+    <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-24">COST</th>
     <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-28">UNIT PRICE</th>
     <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-20">DISC. %</th>
     <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-right w-28">LINE TOTAL</th>
-    <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-right w-20">MARGIN</th>
+    <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-right w-20">MARGIN %</th>
     <th className="w-8"></th>
   </tr>
 );
 
 // ─── AP Line Row (LPO, Supplier Invoice) ──────────────────────────────────────
 
-export function APLineRow({ lineNum, line, onUpdate, onRemove, showBatch = false }: {
-  lineNum: number; line: DocLine; onUpdate: (l: DocLine) => void; onRemove: () => void; showBatch?: boolean;
+export function APLineRow({ lineNum, line, onUpdate, onRemove, showBatch = false, flash = false }: {
+  lineNum: number; line: DocLine; onUpdate: (l: DocLine) => void; onRemove: () => void; showBatch?: boolean; flash?: boolean;
 }) {
+  const rowRef = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    if (flash && rowRef.current) {
+      rowRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [flash]);
+
   const { lineTotal } = computeLine(line);
+  const costPerUom = line.costPrice * line.uomFactor;
 
   return (
-    <tr className="border-b border-gray-100 hover:bg-gray-50/60 group">
+    <tr ref={rowRef} data-item-id={line.itemId}
+      className={`border-b border-gray-100 hover:bg-gray-50/60 group transition-colors ${flash ? "bg-amber-100" : ""}`}>
       <td className="px-2 py-2 text-xs text-gray-400 text-center select-none">{lineNum}</td>
       <td className="px-3 py-2 min-w-[180px]">
         <span className="font-mono text-xs text-teal-700 font-semibold tracking-tight">{line.itemCode}</span>
@@ -179,6 +209,12 @@ export function APLineRow({ lineNum, line, onUpdate, onRemove, showBatch = false
             ? line.uomOptions.map(o => <option key={o.id} value={o.id}>{o.code}</option>)
             : <option value={line.uomId}>{line.uomCode || "PCS"}</option>}
         </select>
+      </td>
+      {/* Current stock cost (read-only reference) */}
+      <td className="px-2 py-2 text-right whitespace-nowrap">
+        {costPerUom > 0
+          ? <span className="text-xs text-gray-500">{costPerUom.toLocaleString("en-KE", { minimumFractionDigits: 2 })}</span>
+          : <span className="text-xs text-gray-300">—</span>}
       </td>
       <td className="px-2 py-2 text-right">
         <input type="number" min="0" step="any" value={line.price}
@@ -225,6 +261,7 @@ export function AP_COLS(showBatch = false) {
       <th className="px-3 py-2 text-xs font-semibold text-gray-500 text-left">ITEM</th>
       <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-20">QUANTITY</th>
       <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-left w-24">UOM</th>
+      <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-24">CURR.COST</th>
       <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-28">UNIT COST</th>
       <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-20">DISC. %</th>
       <th className="px-2 py-2 text-xs font-semibold text-gray-500 text-right w-20">TAX %</th>
@@ -246,8 +283,10 @@ interface SearchItem {
   purchasePrice?: number;
 }
 
-export function AddItemRow({ onAdd, forPurchase = false, colSpan = 10 }: {
+export function AddItemRow({ onAdd, forPurchase = false, colSpan = 10, existingLines = [], onDuplicate }: {
   onAdd: (line: DocLine) => void; forPurchase?: boolean; colSpan?: number;
+  existingLines?: DocLine[];
+  onDuplicate?: (itemId: string) => void;
 }) {
   const [q, setQ] = useState("");
   const [showDrop, setShowDrop] = useState(false);
@@ -276,6 +315,12 @@ export function AddItemRow({ onAdd, forPurchase = false, colSpan = 10 }: {
   }
 
   function pickItem(it: SearchItem) {
+    const existing = existingLines.find(l => l.itemId === it.id);
+    if (existing) {
+      setQ(""); setShowDrop(false);
+      onDuplicate?.(existing.itemId);
+      return;
+    }
     const baseUom = forPurchase && it.purchaseUom ? it.purchaseUom : it.uom;
     const uomOptions: UomOption[] = [
       { id: it.uom.id, code: it.uom.code, factor: 1 },

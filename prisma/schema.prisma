@@ -97,6 +97,8 @@ model BusinessPartner {
   nhifNo         String?
   creditLimit    Float               @default(0)
   balance        Float               @default(0)
+  markup         Float               @default(0)
+  useMarkup      Boolean             @default(false)
   isActive       Boolean             @default(true)
   notes          String?
   createdAt      DateTime            @default(now())

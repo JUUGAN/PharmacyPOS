@@ -44,7 +44,9 @@ export interface BusinessPartner {
   type: "CUSTOMER" | "SUPPLIER" | "INSURANCE" | "BOTH";
   phone?: string; phone2?: string; email?: string; address?: string;
   county?: string; kraPin?: string; nhifNo?: string;
-  creditLimit: number; balance: number; isActive: boolean; notes?: string;
+  creditLimit: number; balance: number;
+  markup: number; useMarkup: boolean;
+  isActive: boolean; notes?: string;
 }
 
 export interface ItemCategory {
