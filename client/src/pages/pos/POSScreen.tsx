@@ -484,7 +484,9 @@ export default function POSScreen() {
         });
       }
       const existing = prev.findIndex(c => c.itemId === item.id && c.uomId === item.uom?.id);
-      const basePrice = insuranceMode && item.insurancePrice > 0 ? item.insurancePrice : item.sellingPrice;
+      const rawPrice = insuranceMode && item.insurancePrice > 0 ? item.insurancePrice : item.sellingPrice;
+      const minPrice = customerMarkup > 0 && item.avgCostPrice > 0 ? item.avgCostPrice * (1 + customerMarkup / 100) : 0;
+      const basePrice = minPrice > rawPrice ? minPrice : rawPrice;
       if (existing >= 0) {
         const updated = [...prev];
         const c = updated[existing];
@@ -506,7 +508,7 @@ export default function POSScreen() {
         stockOnHand: item.stockOnHand ?? 0,
       }];
     });
-  }, [insuranceMode]);
+  }, [insuranceMode, customerMarkup]);
 
   const updateQty = (idx: number, qty: number) => {
     const safe = Math.max(1, qty);
