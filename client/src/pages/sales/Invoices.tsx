@@ -566,7 +566,7 @@ function InvoiceEditor({ onClose }: { onClose: () => void }) {
                     onRemove={() => setLines(prev => prev.filter(x => x._key !== l._key))} />
                 ))}
               <AddItemRow onAdd={newLine => setLines(prev => [...prev, newLine])} colSpan={11}
-                existingLines={lines} onDuplicate={handleDuplicate} />
+                existingLines={lines} onDuplicate={handleDuplicate} markup={customerMarkup} />
             </tbody>
           </table>
         </div>

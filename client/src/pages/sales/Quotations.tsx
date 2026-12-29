@@ -243,7 +243,7 @@ function QuotEditor({ existing, onClose }: { existing?: Quotation; onClose: () =
                 ))
               )}
               <AddItemRow onAdd={newLine => setLines(prev => [...prev, newLine])} colSpan={11}
-                existingLines={lines} onDuplicate={handleDuplicate} />
+                existingLines={lines} onDuplicate={handleDuplicate} markup={customerMarkup} />
             </tbody>
           </table>
         </div>

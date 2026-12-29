@@ -528,7 +528,9 @@ export default function POSScreen() {
       const u = [...prev]; const c = u[idx];
       const opt = c.uomOptions.find(o => o.id === uomId);
       if (!opt) return prev;
-      const newPrice = +(c.basePrice * opt.factor).toFixed(2);
+      const rawPrice = +(c.basePrice * opt.factor).toFixed(2);
+      const minP = customerMarkup > 0 && c.costPrice > 0 ? +(c.costPrice * opt.factor * (1 + customerMarkup / 100)).toFixed(2) : 0;
+      const newPrice = minP > rawPrice ? minP : rawPrice;
       u[idx] = { ...c, uomId, uom: opt.code, uomFactor: opt.factor, unitPrice: newPrice, ...calcLine({ ...c, uomId, uom: opt.code, uomFactor: opt.factor, unitPrice: newPrice }) };
       return u;
     });

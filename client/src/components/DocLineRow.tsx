@@ -107,7 +107,9 @@ export function ARLineRow({ lineNum, line, onUpdate, onRemove, markup = 0, flash
             const o = line.uomOptions.find(x => x.id === e.target.value);
             if (o) {
               const priceFactor = line.uomFactor > 0 ? o.factor / line.uomFactor : o.factor;
-              onUpdate({ ...line, uomId: o.id, uomCode: o.code, uomFactor: o.factor, price: +(line.price * priceFactor).toFixed(2) });
+              const scaledPrice = +(line.price * priceFactor).toFixed(2);
+              const minP = markup > 0 && line.costPrice > 0 ? +(line.costPrice * o.factor * (1 + markup / 100)).toFixed(2) : 0;
+              onUpdate({ ...line, uomId: o.id, uomCode: o.code, uomFactor: o.factor, price: minP > scaledPrice ? minP : scaledPrice });
             }
           }}
           className="border border-gray-200 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-teal-400 w-full">
@@ -283,10 +285,11 @@ interface SearchItem {
   purchasePrice?: number;
 }
 
-export function AddItemRow({ onAdd, forPurchase = false, colSpan = 10, existingLines = [], onDuplicate }: {
+export function AddItemRow({ onAdd, forPurchase = false, colSpan = 10, existingLines = [], onDuplicate, markup = 0 }: {
   onAdd: (line: DocLine) => void; forPurchase?: boolean; colSpan?: number;
   existingLines?: DocLine[];
   onDuplicate?: (itemId: string) => void;
+  markup?: number;
 }) {
   const [q, setQ] = useState("");
   const [showDrop, setShowDrop] = useState(false);
@@ -330,7 +333,11 @@ export function AddItemRow({ onAdd, forPurchase = false, colSpan = 10, existingL
     ];
     const initialFactor = uomOptions.find(o => o.id === baseUom.id)?.factor ?? 1;
     const basePrice = forPurchase ? (it.purchasePrice ?? 0) : (it.sellingPrice ?? 0);
-    const price = +(basePrice * initialFactor).toFixed(2);
+    const rawPrice = +(basePrice * initialFactor).toFixed(2);
+    const minPriceVal = !forPurchase && markup > 0 && (it.avgCostPrice ?? 0) > 0
+      ? +(it.avgCostPrice! * initialFactor * (1 + markup / 100)).toFixed(2)
+      : 0;
+    const price = minPriceVal > rawPrice ? minPriceVal : rawPrice;
     onAdd({
       _key: `${Date.now()}-${Math.random()}`,
       itemId: it.id, itemCode: it.code, itemName: it.name,
