@@ -265,6 +265,27 @@ router.post("/", async (req, res) => {
           memberNo: (p as any).memberNo,
         })),
       });
+      // Record each payment as a cashier entry in the current open shift
+      const openShift = await tx.cashierShift.findFirst({
+        where: { status: "OPEN", branchId: data.branchId },
+        orderBy: { openedAt: "desc" },
+      });
+      if (openShift) {
+        for (const p of data.payments) {
+          if (p.amount > 0) {
+            await tx.cashierEntry.create({
+              data: {
+                shiftId: openShift.id,
+                type: "PAYMENT_IN",
+                method: p.method,
+                amount: p.amount,
+                reference: p.mpesaRef || p.chequeNo || undefined,
+                description: `POS Sale ${invoiceNo}`,
+              },
+            });
+          }
+        }
+      }
     }
     // Deduct stock FIFO by expiry (quantities in base PCS unit)
     const wh = await tx.warehouse.findFirst({ where: { branchId: data.branchId, isDefault: true } });
