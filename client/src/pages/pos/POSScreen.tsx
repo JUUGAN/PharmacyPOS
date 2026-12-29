@@ -464,7 +464,7 @@ export default function POSScreen() {
     if (item.stockOnHand === 0) errs.push("No stock available for this batch");
     else if (item.quantity > item.stockOnHand) errs.push(`Only ${item.stockOnHand} in stock`);
     if (customerMarkup > 0 && item.costPrice > 0) {
-      const minPrice = item.costPrice * (1 + customerMarkup / 100);
+      const minPrice = item.costPrice * item.uomFactor * (1 + customerMarkup / 100);
       if (item.unitPrice < minPrice) errs.push(`Below customer min (KES ${minPrice.toFixed(2)})`);
     }
     if (errs.length) itemErrors[idx] = errs;
@@ -797,14 +797,15 @@ export default function POSScreen() {
                   )}
                   {/* Cost + margin display */}
                   {item.costPrice > 0 && (() => {
-                    const margin = item.unitPrice > 0 ? ((item.unitPrice - item.costPrice) / item.costPrice * 100) : 0;
-                    const minPrice = customerMarkup > 0 ? item.costPrice * (1 + customerMarkup / 100) : 0;
+                    const costPerUom = item.costPrice * item.uomFactor;
+                    const margin = item.unitPrice > 0 ? ((item.unitPrice - costPerUom) / costPerUom * 100) : 0;
+                    const minPrice = customerMarkup > 0 ? costPerUom * (1 + customerMarkup / 100) : 0;
                     const belowMin = minPrice > 0 && item.unitPrice < minPrice;
                     return (
-                      <div className="flex items-center gap-3 text-xs -mt-1">
-                        <span className="text-gray-400">Cost: KES {fmt(item.costPrice)}</span>
+                      <div className="flex items-center gap-3 text-xs -mt-1 flex-wrap">
+                        <span className="text-gray-400">Cost: KES {fmt(costPerUom)}</span>
                         <span className={margin < 0 ? "text-red-500 font-semibold" : "text-gray-500"}>Margin: {margin.toFixed(1)}%</span>
-                        {belowMin && <span className="text-red-600 font-semibold">Min: KES {fmt(minPrice)}</span>}
+                        {minPrice > 0 && <span className={`font-semibold ${belowMin ? "text-red-600" : "text-blue-500"}`}>Min: KES {fmt(minPrice)}</span>}
                       </div>
                     );
                   })()}
