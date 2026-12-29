@@ -441,6 +441,8 @@ export default function POSScreen() {
     staleTime: 10 * 60 * 1000,
   });
 
+  const needsPrescription = cart.some(c => c.requirePrescription);
+
   // Totals
   const subTotal = cart.reduce((s, c) => s + c.quantity * c.unitPrice, 0);
   const lineDiscountTotal = cart.reduce((s, c) => s + (c.quantity * c.unitPrice * c.discount / 100), 0);
@@ -448,6 +450,19 @@ export default function POSScreen() {
   const grandTotal = Math.max(0, subTotal - lineDiscountTotal + taxTotal - invoiceDiscount);
   const totalPaid = payments.reduce((s, p) => s + p.amount, 0);
   const change = totalPaid - grandTotal;
+
+  // Per-item validation errors — computed before the user can proceed
+  const itemErrors: Record<number, string[]> = {};
+  cart.forEach((item, idx) => {
+    const errs: string[] = [];
+    if (item.quantity <= 0) errs.push("Quantity must be at least 1");
+    if (item.unitPrice <= 0) errs.push("Price cannot be zero");
+    if (item.stockOnHand === 0) errs.push("No stock available for this batch");
+    else if (item.quantity > item.stockOnHand) errs.push(`Only ${item.stockOnHand} in stock`);
+    if (errs.length) itemErrors[idx] = errs;
+  });
+  const prescriptionError = needsPrescription && !prescriptionNo.trim() ? "Rx number is required for items in this sale" : null;
+  const hasCartErrors = Object.keys(itemErrors).length > 0 || !!prescriptionError;
 
   // Add item to cart
   const addItem = useCallback((item: any) => {
@@ -565,7 +580,6 @@ export default function POSScreen() {
     onError: (e: Error) => toast(e.message, "error"),
   });
 
-  const needsPrescription = cart.some(c => c.requirePrescription);
   const showTillModal = !!defaultBranch?.id && !shift && !tillJustOpened;
 
   // ─── Receipt view ────────────────────────────────────────────────────────────
@@ -670,8 +684,19 @@ export default function POSScreen() {
               </div>
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
-              {cart.map((item, idx) => (
-                <div key={item.itemId + idx} className="bg-white rounded-xl border p-3 flex flex-col gap-2">
+              {cart.map((item, idx) => {
+                const errs = itemErrors[idx];
+                return (
+                <div key={item.itemId + idx} className={`bg-white rounded-xl border-2 p-3 flex flex-col gap-2 ${errs ? "border-red-400 bg-red-50/30" : "border-transparent border"}`}>
+                  {/* Error banner for this item */}
+                  {errs && (
+                    <div className="flex items-start gap-1.5 bg-red-100 border border-red-300 rounded-lg px-2.5 py-1.5">
+                      <AlertCircle className="h-3.5 w-3.5 text-red-500 shrink-0 mt-0.5" />
+                      <div className="text-xs text-red-700 font-medium space-y-0.5">
+                        {errs.map((e, i) => <p key={i}>{e}</p>)}
+                      </div>
+                    </div>
+                  )}
                   {/* Top row: name + total + delete */}
                   <div className="flex items-start gap-1.5">
                     <div className="flex-1 min-w-0">
@@ -679,7 +704,7 @@ export default function POSScreen() {
                       <div className="flex gap-1 items-center mt-0.5 flex-wrap">
                         <span className="text-xs text-muted-foreground font-mono">{item.itemCode || item.uom}</span>
                         {item.requirePrescription && <span className="text-[10px] font-bold bg-amber-100 text-amber-700 px-1 rounded">Rx</span>}
-                        {item.stockOnHand <= item.quantity && <span className="text-[10px] font-bold bg-red-100 text-red-600 px-1 rounded">Low</span>}
+                        {item.stockOnHand <= item.quantity && item.stockOnHand > 0 && <span className="text-[10px] font-bold bg-red-100 text-red-600 px-1 rounded">Low</span>}
                         {item.costPrice > 0 && item.unitPrice < item.costPrice && <span className="text-[10px] font-bold bg-red-100 text-red-600 px-1 rounded">↓Cost</span>}
                       </div>
                     </div>
@@ -756,7 +781,8 @@ export default function POSScreen() {
                     <p className="text-xs font-medium text-emerald-600 -mt-1">Saving KES {fmt(item.quantity * item.unitPrice * item.discount / 100)}</p>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -783,9 +809,15 @@ export default function POSScreen() {
         {/* Right panel — totals + payment */}
         <div className="w-80 bg-white border-l flex flex-col no-print">
           {needsPrescription && (
-            <div className="p-4 border-b space-y-3">
-              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Prescription</p>
-              <Field label="Rx Number"><Input value={prescriptionNo} onChange={e => setPrescriptionNo(e.target.value)} placeholder="Rx-12345" /></Field>
+            <div className={`p-4 border-b space-y-3 ${prescriptionError ? "bg-amber-50 border-l-4 border-l-amber-400" : ""}`}>
+              <div className="flex items-center gap-2">
+                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Prescription</p>
+                {prescriptionError && <span className="text-xs text-amber-700 font-medium bg-amber-100 px-2 py-0.5 rounded-full">Required</span>}
+              </div>
+              <Field label="Rx Number">
+                <Input value={prescriptionNo} onChange={e => setPrescriptionNo(e.target.value)} placeholder="Rx-12345"
+                  className={prescriptionError ? "border-amber-400 focus:ring-amber-400" : ""} />
+              </Field>
               <Field label="Doctor"><Input value={doctorName} onChange={e => setDoctorName(e.target.value)} placeholder="Dr. Omondi" /></Field>
             </div>
           )}
@@ -817,8 +849,28 @@ export default function POSScreen() {
             </div>
           </div>
 
-          <div className="p-4 flex-1 flex flex-col justify-end">
-            <Button size="lg" className="w-full" disabled={cart.length === 0}
+          <div className="p-4 flex flex-col gap-3 justify-end">
+            {/* Validation error summary */}
+            {cart.length > 0 && hasCartErrors && (
+              <div className="bg-red-50 border border-red-300 rounded-xl p-3 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-red-700 font-semibold text-xs uppercase tracking-wide">
+                  <AlertCircle className="h-3.5 w-3.5" />Fix before posting
+                </div>
+                {prescriptionError && (
+                  <p className="text-xs text-red-600 flex items-start gap-1"><span className="text-red-400 shrink-0">•</span>{prescriptionError}</p>
+                )}
+                {Object.entries(itemErrors).map(([idxStr, errs]) => {
+                  const item = cart[Number(idxStr)];
+                  return errs.map((e, i) => (
+                    <p key={`${idxStr}-${i}`} className="text-xs text-red-600 flex items-start gap-1">
+                      <span className="text-red-400 shrink-0">•</span>
+                      <span><span className="font-medium">{item.name.length > 20 ? item.name.slice(0, 20) + "…" : item.name}:</span> {e}</span>
+                    </p>
+                  ));
+                })}
+              </div>
+            )}
+            <Button size="lg" className="w-full" disabled={cart.length === 0 || hasCartErrors}
               onClick={() => { setPayments([{ method: "CASH", amount: grandTotal }]); setPaymentOpen(true); }}>
               <CreditCard className="h-4 w-4" />Proceed to Payment
             </Button>
