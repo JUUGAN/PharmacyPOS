@@ -32,10 +32,12 @@ function BpForm({ bp, onClose }: { bp?: BusinessPartner; onClose: () => void }) 
   });
 
   function onSubmit(d: any) {
+    // Strip fields that come from defaultValues but aren't form inputs
+    const { id: _id, isActive: _ia, balance: _bal, createdAt: _ca, updatedAt: _ua, ...rest } = d;
     mutation.mutate({
-      ...d,
-      creditLimit: isNaN(d.creditLimit) ? 0 : d.creditLimit,
-      markup: isNaN(d.markup) ? 0 : (d.markup ?? 0),
+      ...rest,
+      creditLimit: isNaN(rest.creditLimit) ? 0 : rest.creditLimit,
+      markup: isNaN(rest.markup) ? 0 : (rest.markup ?? 0),
     });
   }
 
