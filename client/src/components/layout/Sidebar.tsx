@@ -4,10 +4,115 @@ import {
   LayoutDashboard, ShoppingCart, Package,
   BookOpen, BarChart3, ChevronDown, Truck, Settings, LogOut,
   FileText, DollarSign, TrendingDown, Layers, ClipboardList, BoxSelect,
+  Activity, X,
 } from "lucide-react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useAuthStore } from "@/stores/authStore";
 import { ROLE_NAV_ACCESS, type Role } from "@/lib/permissions";
+
+interface HealthData {
+  status: string;
+  uptime: number;
+  timestamp: string;
+  memory: { heapUsedMB: number; heapTotalMB: number; rssMB: number };
+  checks: Record<string, string>;
+}
+
+function SystemStatus() {
+  const [data, setData] = useState<HealthData | null>(null);
+  const [err, setErr] = useState(false);
+  const [open, setOpen] = useState(false);
+  const popRef = useRef<HTMLDivElement>(null);
+
+  async function poll() {
+    try {
+      const r = await fetch("/api/health", { cache: "no-store" });
+      if (!r.ok) throw new Error("non-200");
+      setData(await r.json());
+      setErr(false);
+    } catch {
+      setErr(true);
+    }
+  }
+
+  useEffect(() => {
+    poll();
+    const id = setInterval(poll, 30_000);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    function outside(e: MouseEvent) {
+      if (popRef.current && !popRef.current.contains(e.target as Node)) setOpen(false);
+    }
+    document.addEventListener("mousedown", outside);
+    return () => document.removeEventListener("mousedown", outside);
+  }, [open]);
+
+  const status = err ? "offline" : data?.status === "ok" ? "online" : "degraded";
+  const dot = status === "online" ? "bg-green-500" : status === "degraded" ? "bg-amber-500" : "bg-red-500";
+  const label = status === "online" ? "System Online" : status === "degraded" ? "DB Issue" : "Server Offline";
+
+  function fmtUptime(s: number) {
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return h > 0 ? `${h}h ${m}m` : `${m}m`;
+  }
+
+  return (
+    <div className="relative px-2 pb-1">
+      <button
+        onClick={() => setOpen(o => !o)}
+        className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-gray-100 transition-colors"
+      >
+        <span className={`h-2 w-2 rounded-full shrink-0 ${dot} ${status !== "offline" ? "animate-pulse" : ""}`} />
+        <span className="text-xs text-gray-500 flex-1 text-left">{label}</span>
+        <Activity className="h-3.5 w-3.5 text-gray-400" />
+      </button>
+
+      {open && (
+        <div ref={popRef} className="absolute bottom-full left-2 right-2 mb-1 bg-white border border-gray-200 rounded-xl shadow-xl p-3 space-y-2 z-50">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-semibold text-gray-700">System Status</p>
+            <button onClick={() => setOpen(false)} className="text-gray-400 hover:text-gray-600"><X className="h-3.5 w-3.5" /></button>
+          </div>
+          {err ? (
+            <div className="space-y-1">
+              <Row label="Server" value="OFFLINE" bad />
+              <p className="text-xs text-gray-400 pt-1">The backend is not responding. Check that the server process is running (NODE_ENV=production node server/dist/index.js).</p>
+            </div>
+          ) : data ? (
+            <div className="space-y-1 text-xs">
+              <Row label="Server" value="Online" />
+              <Row label="Database" value={data.checks.database === "ok" ? "OK" : "ERROR"} bad={data.checks.database !== "ok"} />
+              {data.checks.databaseError && <p className="text-red-500 text-xs break-words">{data.checks.databaseError}</p>}
+              <Row label="Uptime" value={fmtUptime(data.uptime)} />
+              <Row label="Heap used" value={`${data.memory.heapUsedMB} / ${data.memory.heapTotalMB} MB`} />
+              <Row label="RSS" value={`${data.memory.rssMB} MB`} />
+              <p className="text-gray-400 pt-1">Last checked: {new Date(data.timestamp).toLocaleTimeString("en-KE")}</p>
+            </div>
+          ) : (
+            <p className="text-xs text-gray-400">Checking…</p>
+          )}
+          <button onClick={() => { setOpen(false); poll(); }}
+            className="w-full text-xs text-primary hover:underline text-center pt-1">
+            Refresh now
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Row({ label, value, bad = false }: { label: string; value: string; bad?: boolean }) {
+  return (
+    <div className="flex justify-between items-center">
+      <span className="text-gray-500">{label}</span>
+      <span className={`font-medium ${bad ? "text-red-600" : "text-gray-800"}`}>{value}</span>
+    </div>
+  );
+}
 
 function MediFlowLogo({ size = 32 }: { size?: number }) {
   const id = "mfg";
@@ -190,7 +295,9 @@ export default function Sidebar() {
           )
         )}
       </nav>
-      <div className="p-3 border-t">
+      <div className="border-t">
+        <SystemStatus />
+        <div className="px-3 pb-3">
         <div className="flex items-center gap-2 px-2 py-1.5">
           <div className="h-7 w-7 rounded-full bg-primary/20 flex items-center justify-center text-xs font-bold text-primary">{initials}</div>
           <div className="flex-1 min-w-0">
@@ -204,6 +311,7 @@ export default function Sidebar() {
           >
             <LogOut className="h-4 w-4" />
           </button>
+        </div>
         </div>
       </div>
     </aside>

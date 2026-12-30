@@ -26,7 +26,28 @@ const router = Router();
 // Public routes (no auth)
 router.use("/auth", auth);
 router.use("/settings", settings);
-router.get("/health", (_req, res) => res.json({ status: "ok", timestamp: new Date() }));
+router.get("/health", async (_req, res) => {
+  const result: Record<string, any> = {
+    status: "ok",
+    uptime: Math.floor(process.uptime()),
+    timestamp: new Date(),
+    memory: (() => {
+      const m = process.memoryUsage();
+      return { heapUsedMB: Math.round(m.heapUsed / 1024 / 1024), heapTotalMB: Math.round(m.heapTotal / 1024 / 1024), rssMB: Math.round(m.rss / 1024 / 1024) };
+    })(),
+    checks: {} as Record<string, string>,
+  };
+  // Database check
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    result.checks.database = "ok";
+  } catch (e: any) {
+    result.checks.database = "error";
+    result.checks.databaseError = e.message?.slice(0, 120);
+    result.status = "degraded";
+  }
+  res.status(result.status === "ok" ? 200 : 503).json(result);
+});
 
 // Safaricom callback — must be reachable without auth
 router.post("/mpesa/callback", async (req, res) => {
