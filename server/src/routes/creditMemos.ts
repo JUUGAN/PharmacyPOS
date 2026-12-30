@@ -58,7 +58,7 @@ router.get("/ar", async (req, res) => {
   const { page = "1", limit = "50", search, dateFrom, dateTo } = req.query as Record<string, string>;
   const skip = (parseInt(page) - 1) * parseInt(limit);
   const where: any = { type: "CREDIT_NOTE" };
-  if (search) where.OR = [{ invoiceNo: { contains: search } }, { customer: { name: { contains: search } } }];
+  if (search) where.OR = [{ invoiceNo: { contains: search, mode: "insensitive" as const } }, { customer: { name: { contains: search, mode: "insensitive" as const } } }];
   if (dateFrom || dateTo) where.date = { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) };
   const [data, total] = await Promise.all([
     prisma.invoice.findMany({ where, skip, take: parseInt(limit), orderBy: { date: "desc" }, include: { customer: { select: { name: true } }, branch: { select: { name: true } }, baseInvoice: { select: { invoiceNo: true } }, items: { include: { item: { select: { name: true, code: true, uom: { select: { code: true } } } } } } } }),

@@ -56,10 +56,10 @@ router.get("/", async (req, res) => {
     ...(categoryId ? { categoryId } : {}),
     ...(search ? {
       OR: [
-        { name: { contains: search } },
-        { code: { contains: search } },
-        { genericName: { contains: search } },
-        { barcode: { contains: search } },
+        { name: { contains: search, mode: "insensitive" } },
+        { code: { contains: search, mode: "insensitive" } },
+        { genericName: { contains: search, mode: "insensitive" } },
+        { barcode: { contains: search, mode: "insensitive" } },
       ],
     } : {}),
   };
@@ -95,9 +95,9 @@ router.get("/search", async (req, res) => {
       ...(categoryId ? { categoryId } : {}),
       ...(q && q.length >= 2 ? {
         OR: [
-          { name: { contains: q } },
-          { code: { contains: q } },
-          { genericName: { contains: q } },
+          { name: { contains: q, mode: "insensitive" } },
+          { code: { contains: q, mode: "insensitive" } },
+          { genericName: { contains: q, mode: "insensitive" } },
           { barcode: q },
         ],
       } : {}),
@@ -200,7 +200,11 @@ router.delete("/:id", async (req, res) => {
 router.get("/meta/categories", async (req, res) => {
   const cats = await prisma.itemCategory.findMany({
     where: { isActive: true },
-    include: { children: true, groups: true },
+    include: {
+      children: true,
+      groups: true,
+      _count: { select: { items: { where: { isActive: true } } } },
+    },
     orderBy: { name: "asc" },
   });
   res.json(cats);

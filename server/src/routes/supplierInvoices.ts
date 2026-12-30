@@ -11,7 +11,7 @@ router.get("/", async (req, res) => {
     ...(supplierId ? { supplierId } : {}),
     ...(status ? { status } : {}),
     ...(type ? { type } : { type: "INVOICE" }),
-    ...(search ? { OR: [{ invoiceNo: { contains: search } }, { supplier: { name: { contains: search } } }] } : {}),
+    ...(search ? { OR: [{ invoiceNo: { contains: search, mode: "insensitive" as const } }, { supplier: { name: { contains: search, mode: "insensitive" as const } } }] } : {}),
     ...(dateFrom || dateTo ? { date: { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) } } : {}),
   };
   const invoices = await prisma.supplierInvoice.findMany({

@@ -66,7 +66,7 @@ router.get("/", async (req, res) => {
     ...(type ? { type } : { type: "INVOICE" }),
     ...(date ? { date: { gte: new Date(date + "T00:00:00"), lte: new Date(date + "T23:59:59") } } : {}),
     ...(dateFrom || dateTo ? { date: { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) } } : {}),
-    ...(search ? { OR: [{ invoiceNo: { contains: search } }, { customer: { name: { contains: search } } }] } : {}),
+    ...(search ? { OR: [{ invoiceNo: { contains: search, mode: "insensitive" as const } }, { customer: { name: { contains: search, mode: "insensitive" as const } } }] } : {}),
   };
   const [data, total] = await Promise.all([
     prisma.invoice.findMany({
@@ -88,7 +88,7 @@ router.get("/payments", async (req, res) => {
   const where: any = {};
   if (method) where.method = method;
   if (dateFrom || dateTo) where.date = { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) };
-  if (search) where.OR = [{ paymentNo: { contains: search } }, { invoice: { invoiceNo: { contains: search } } }, { customer: { name: { contains: search } } }];
+  if (search) where.OR = [{ paymentNo: { contains: search, mode: "insensitive" as const } }, { invoice: { invoiceNo: { contains: search, mode: "insensitive" as const } } }, { customer: { name: { contains: search, mode: "insensitive" as const } } }];
   const [data, total] = await Promise.all([
     prisma.payment.findMany({
       where, skip, take: parseInt(limit), orderBy: { date: "desc" },

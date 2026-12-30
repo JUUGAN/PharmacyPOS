@@ -45,7 +45,7 @@ router.get("/", async (req, res) => {
   const where: any = {
     ...(branchId ? { branchId } : {}),
     ...(status && status !== "ALL" ? { status } : {}),
-    ...(search ? { OR: [{ quotNo: { contains: search } }, { customer: { name: { contains: search } } }] } : {}),
+    ...(search ? { OR: [{ quotNo: { contains: search, mode: "insensitive" as const } }, { customer: { name: { contains: search, mode: "insensitive" as const } } }] } : {}),
     ...(dateFrom || dateTo ? { createdAt: { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) } } : {}),
   };
   const [data, total] = await Promise.all([

@@ -59,23 +59,33 @@ function CategoryTiles({ activeId, onSelect }: { activeId: string; onSelect: (id
     staleTime: 5 * 60 * 1000,
   });
 
+  const totalCount = cats.reduce((s: number, c: any) => s + (c._count?.items ?? 0), 0);
+
+  const chipBase = "flex-shrink-0 px-4 py-2 rounded-xl text-sm font-semibold border-2 transition-colors min-h-[2.75rem] select-none whitespace-nowrap";
+  const chipActive = "bg-primary text-white border-primary shadow-sm";
+  const chipIdle = "bg-white border-gray-200 text-gray-700 hover:border-primary hover:text-primary";
+
   return (
     <div className="flex gap-2 overflow-x-auto scrollbar-none pb-1">
       <button
         onClick={() => onSelect("")}
-        className={`flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${!activeId ? "bg-primary text-white border-primary" : "bg-white border-gray-200 text-muted-foreground hover:border-primary hover:text-primary"}`}
+        className={`${chipBase} ${!activeId ? chipActive : chipIdle}`}
       >
-        All
+        {totalCount > 0 ? `All (${totalCount})` : "All"}
       </button>
-      {cats.map(c => (
-        <button
-          key={c.id}
-          onClick={() => onSelect(c.id === activeId ? "" : c.id)}
-          className={`flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${c.id === activeId ? "bg-primary text-white border-primary" : "bg-white border-gray-200 text-muted-foreground hover:border-primary hover:text-primary"}`}
-        >
-          {c.name}
-        </button>
-      ))}
+      {cats.map((c: any) => {
+        const count = c._count?.items ?? 0;
+        const active = c.id === activeId;
+        return (
+          <button
+            key={c.id}
+            onClick={() => onSelect(active ? "" : c.id)}
+            className={`${chipBase} ${active ? chipActive : chipIdle}`}
+          >
+            {count > 0 ? `${c.name} (${count})` : c.name}
+          </button>
+        );
+      })}
     </div>
   );
 }

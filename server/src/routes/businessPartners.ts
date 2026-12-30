@@ -39,9 +39,9 @@ router.get("/", async (req, res) => {
     ...(type ? { type } : {}),
     ...(search ? {
       OR: [
-        { name: { contains: search } },
-        { code: { contains: search } },
-        { phone: { contains: search } },
+        { name: { contains: search, mode: "insensitive" as const } },
+        { code: { contains: search, mode: "insensitive" as const } },
+        { phone: { contains: search, mode: "insensitive" as const } },
       ],
     } : {}),
   };
