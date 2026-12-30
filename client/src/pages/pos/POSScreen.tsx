@@ -426,6 +426,18 @@ export default function POSScreen() {
   const [held, setHeld] = useState<HeldSale[]>(loadHeld);
   const [heldOpen, setHeldOpen] = useState(false);
 
+  // Duplicate-item highlight
+  const [highlightedIdx, setHighlightedIdx] = useState<number | null>(null);
+  const cartRef = useRef<CartItem[]>([]);
+  const cartItemRefs = useRef<(HTMLDivElement | null)[]>([]);
+  useEffect(() => { cartRef.current = cart; }, [cart]);
+  useEffect(() => {
+    if (highlightedIdx === null) return;
+    cartItemRefs.current[highlightedIdx]?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const t = setTimeout(() => setHighlightedIdx(null), 2000);
+    return () => clearTimeout(t);
+  }, [highlightedIdx]);
+
   // Cashier shift
   const [showCloseTill, setShowCloseTill] = useState(false);
   const [tillJustOpened, setTillJustOpened] = useState(false);
@@ -486,38 +498,33 @@ export default function POSScreen() {
 
   // Add item to cart
   const addItem = useCallback((item: any) => {
-    setCart(prev => {
-      const uomOptions: UomOption[] = [{ id: item.uom?.id ?? "", code: item.uom?.code ?? "", name: item.uom?.name ?? "", factor: 1 }];
-      if (item.uomGroup) {
-        (item.uomGroup.lines ?? []).forEach((l: any) => {
-          if (l.uomId !== item.uom?.id) uomOptions.push({ id: l.uomId, code: l.uom.code, name: l.uom.name, factor: l.factor });
-        });
-      }
-      const existing = prev.findIndex(c => c.itemId === item.id && c.uomId === item.uom?.id);
-      const rawPrice = insuranceMode && item.insurancePrice > 0 ? item.insurancePrice : item.sellingPrice;
-      const minPrice = customerMarkup > 0 && item.avgCostPrice > 0 ? item.avgCostPrice * (1 + customerMarkup / 100) : 0;
-      const basePrice = minPrice > rawPrice ? minPrice : rawPrice;
-      if (existing >= 0) {
-        const updated = [...prev];
-        const c = updated[existing];
-        const newQty = c.quantity + 1;
-        updated[existing] = { ...c, quantity: newQty, ...calcLine({ ...c, quantity: newQty }) };
-        return updated;
-      }
-      const taxRate = item.taxGroup?.rate ?? 0;
-      const taxAmount = 1 * basePrice * (taxRate / 100);
-      const lineTotal = 1 * basePrice + taxAmount;
-      return [...prev, {
-        itemId: item.id, name: item.name, itemCode: item.code ?? "", genericName: item.genericName,
-        uomId: item.uom?.id ?? "", uom: item.uom?.code ?? "", uomFactor: 1, uomOptions,
-        basePrice: item.sellingPrice, insurancePrice: item.insurancePrice ?? 0,
-        costPrice: item.avgCostPrice ?? 0,
-        quantity: 1, unitPrice: basePrice, discount: 0,
-        taxRate, taxAmount, lineTotal,
-        requirePrescription: item.requirePrescription,
-        stockOnHand: item.stockOnHand ?? 0,
-      }];
-    });
+    const existing = cartRef.current.findIndex(c => c.itemId === item.id && c.uomId === item.uom?.id);
+    if (existing >= 0) {
+      setHighlightedIdx(existing);
+      return;
+    }
+    const uomOptions: UomOption[] = [{ id: item.uom?.id ?? "", code: item.uom?.code ?? "", name: item.uom?.name ?? "", factor: 1 }];
+    if (item.uomGroup) {
+      (item.uomGroup.lines ?? []).forEach((l: any) => {
+        if (l.uomId !== item.uom?.id) uomOptions.push({ id: l.uomId, code: l.uom.code, name: l.uom.name, factor: l.factor });
+      });
+    }
+    const rawPrice = insuranceMode && item.insurancePrice > 0 ? item.insurancePrice : item.sellingPrice;
+    const minPrice = customerMarkup > 0 && item.avgCostPrice > 0 ? item.avgCostPrice * (1 + customerMarkup / 100) : 0;
+    const basePrice = minPrice > rawPrice ? minPrice : rawPrice;
+    const taxRate = item.taxGroup?.rate ?? 0;
+    const taxAmount = 1 * basePrice * (taxRate / 100);
+    const lineTotal = 1 * basePrice + taxAmount;
+    setCart(prev => [...prev, {
+      itemId: item.id, name: item.name, itemCode: item.code ?? "", genericName: item.genericName,
+      uomId: item.uom?.id ?? "", uom: item.uom?.code ?? "", uomFactor: 1, uomOptions,
+      basePrice: item.sellingPrice, insurancePrice: item.insurancePrice ?? 0,
+      costPrice: item.avgCostPrice ?? 0,
+      quantity: 1, unitPrice: basePrice, discount: 0,
+      taxRate, taxAmount, lineTotal,
+      requirePrescription: item.requirePrescription,
+      stockOnHand: item.stockOnHand ?? 0,
+    }]);
   }, [insuranceMode, customerMarkup]);
 
   const updateQty = (idx: number, qty: number) => {
@@ -715,8 +722,19 @@ export default function POSScreen() {
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
               {cart.map((item, idx) => {
                 const errs = itemErrors[idx];
+                const isHighlighted = highlightedIdx === idx;
                 return (
-                <div key={item.itemId + idx} className={`bg-white rounded-xl border-2 p-3 flex flex-col gap-2 ${errs ? "border-red-400 bg-red-50/30" : "border-transparent border"}`}>
+                <div
+                  key={item.itemId + idx}
+                  ref={el => { cartItemRefs.current[idx] = el; }}
+                  className={`bg-white rounded-xl border-2 p-3 flex flex-col gap-2 transition-all duration-300 ${errs ? "border-red-400 bg-red-50/30" : isHighlighted ? "border-primary bg-primary/5 shadow-md scale-[1.01]" : "border-transparent border"}`}
+                >
+                  {/* Already-in-cart highlight banner */}
+                  {isHighlighted && (
+                    <div className="flex items-center gap-1.5 bg-primary/10 border border-primary/30 rounded-lg px-2.5 py-1.5">
+                      <span className="text-xs font-semibold text-primary">Already in cart — adjust quantity below</span>
+                    </div>
+                  )}
                   {/* Error banner for this item */}
                   {errs && (
                     <div className="flex items-start gap-1.5 bg-red-100 border border-red-300 rounded-lg px-2.5 py-1.5">
