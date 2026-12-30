@@ -113,6 +113,11 @@ def _stop_server():
         server_status = "stopped"
         _refresh()
 
+def _restart_server():
+    _stop_server()
+    time.sleep(1)
+    _start_server()
+
 # ---------------------------------------------------------------------------
 # Health polling
 # ---------------------------------------------------------------------------
@@ -219,6 +224,11 @@ def _build_menu() -> pystray.Menu:
         pystray.MenuItem(
             "Stop Server",
             lambda icon, item: threading.Thread(target=_stop_server, daemon=True).start(),
+            enabled=running or starting,
+        ),
+        pystray.MenuItem(
+            "Restart Server",
+            lambda icon, item: threading.Thread(target=_restart_server, daemon=True).start(),
             enabled=running or starting,
         ),
         pystray.Menu.SEPARATOR,
