@@ -86,30 +86,69 @@ def _start_server():
         env = os.environ.copy()
         env["NODE_ENV"] = "production"
         try:
-            server_process = subprocess.Popen(
+            proc = subprocess.Popen(
                 ["node", SERVER_SCRIPT],
                 cwd=PROJECT_DIR,
                 env=env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
+            server_process = proc
+            # Give the process a moment to crash on port conflict
+            time.sleep(1.5)
+            if proc.poll() is not None:
+                stderr_out = proc.stderr.read().decode(errors="replace")
+                server_process = None
+                server_status = "error"
+                _refresh()
+                msg = "EADDRINUSE" if "EADDRINUSE" in stderr_out else stderr_out[:120]
+                hint = f"Port {SERVER_PORT} is already in use. Stop the other process first." if "EADDRINUSE" in stderr_out else msg
+                if _icon:
+                    _icon.notify(hint, "MediFlow POS — Start Failed")
         except FileNotFoundError:
             server_status = "error"
             _refresh()
             if _icon:
                 _icon.notify("'node' not found. Is Node.js installed?", "MediFlow POS — Error")
 
+def _kill_on_port() -> bool:
+    """Kill any process listening on SERVER_PORT (catches servers the tray didn't start)."""
+    try:
+        result = subprocess.run(
+            ["netstat", "-ano"],
+            capture_output=True, text=True,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        killed = False
+        for line in result.stdout.splitlines():
+            if f":{SERVER_PORT}" in line and "LISTENING" in line:
+                parts = line.split()
+                if parts:
+                    pid = int(parts[-1])
+                    subprocess.run(
+                        ["taskkill", "/F", "/PID", str(pid)],
+                        capture_output=True,
+                        creationflags=subprocess.CREATE_NO_WINDOW,
+                    )
+                    killed = True
+        return killed
+    except Exception:
+        return False
+
 def _stop_server():
     global server_process, server_status
     with _lock:
+        # Terminate the tracked process if we have one
         if server_process:
             try:
                 server_process.terminate()
-                server_process.wait(timeout=5)
+                server_process.wait(timeout=3)
             except Exception:
                 pass
             server_process = None
+        # Also kill anything else listening on the port (handles untracked servers)
+        _kill_on_port()
         server_status = "stopped"
         _refresh()
 

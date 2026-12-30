@@ -2,7 +2,7 @@
 Tray app integration tests — Start, Stop, Restart.
 Runs the real server lifecycle functions in-process.
 """
-import sys, os, time, urllib.request, json
+import sys, os, time, urllib.request, json, subprocess
 
 # Point at project root so path resolution matches the compiled exe
 sys.argv = [os.path.join(os.path.dirname(__file__), "tray_app.py")]
@@ -76,23 +76,44 @@ print("   Calling _start_server() …")
 T._start_server()
 assert_up("Server came up after Start")
 
-# --- TEST 2: STOP ---
-print("\n── Test 2: STOP ──────────────────────")
+# --- TEST 2: STOP (server started by tray) ---
+print("\n── Test 2: STOP (tracked process) ───")
 print("   Calling _stop_server() …")
 T._stop_server()
 assert_down("Server went down after Stop")
 
-# --- TEST 3: START again (from stopped state) ---
-print("\n── Test 3: START (from stopped) ──────")
+# --- TEST 3: STOP of untracked server (the real bug scenario) ---
+print("\n── Test 3: STOP (untracked server) ───")
+print("   Starting node independently (bypassing tray) …")
+env = os.environ.copy()
+env["NODE_ENV"] = "production"
+ext_proc = subprocess.Popen(
+    ["node", T.SERVER_SCRIPT],
+    cwd=T.PROJECT_DIR, env=env,
+    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    creationflags=subprocess.CREATE_NO_WINDOW,
+)
+time.sleep(4)
+# Tray's server_process is None — it didn't start this one
+T.server_process = None
+print("   server_process is None — simulating untracked server")
+T._stop_server()
+assert_down("Untracked server stopped by _kill_on_port")
+
+# --- TEST 4: START again (from stopped state) ---
+print("\n── Test 4: START (from stopped) ──────")
 print("   Calling _start_server() …")
 T._start_server()
-assert_up("Server came up again after second Start")
+assert_up("Server came up again after Stop+Start")
 
-# --- TEST 4: RESTART ---
-print("\n── Test 4: RESTART ───────────────────")
+# --- TEST 5: RESTART ---
+print("\n── Test 5: RESTART ───────────────────")
 print("   Calling _restart_server() …")
 T._restart_server()
 assert_up("Server came up after Restart")
+
+# Leave server running for the user
+print("\n   Server left running.")
 
 # --- Summary ---
 print("\n========================================")
