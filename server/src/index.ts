@@ -1,9 +1,12 @@
+import dotenv from "dotenv";
+import path from "path";
+// Load .env from project root regardless of where the server is started from
+dotenv.config({ path: path.join(__dirname, "..", "..", ".env") });
 import "express-async-errors";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
-import path from "path";
 import { errorHandler } from "./middleware/errorHandler";
 import routes from "./routes";
 

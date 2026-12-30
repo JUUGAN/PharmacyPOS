@@ -15,7 +15,8 @@
     "db:studio": "npm run db:studio --workspace=server"
   },
   "devDependencies": {
-    "concurrently": "^9.1.0"
+    "concurrently": "^9.1.0",
+    "pg": "^8.23.1"
   },
   "allowScripts": {
     "@prisma/client@5.22.0": true,
