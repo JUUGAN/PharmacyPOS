@@ -103,11 +103,14 @@ router.get("/payments", async (req, res) => {
 router.get("/statement/:customerId", async (req, res) => {
   try {
     const { dateFrom, dateTo } = req.query as Record<string, string>;
-    const where: any = { customerId: req.params.customerId, status: { not: "VOID" } };
+    const cid = req.params.customerId;
+    const where: any = { customerId: cid, status: { not: "VOID" } };
     if (dateFrom || dateTo) where.date = { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) };
-    const [customer, invoices] = await Promise.all([
-      prisma.businessPartner.findUniqueOrThrow({ where: { id: req.params.customerId }, select: { id: true, name: true, code: true, phone: true, email: true } }),
+    const [customer, invoices, pdCheques, paymentsOnAccount] = await Promise.all([
+      prisma.businessPartner.findUniqueOrThrow({ where: { id: cid }, select: { id: true, name: true, code: true, phone: true, email: true, address: true } }),
       prisma.invoice.findMany({ where, orderBy: { date: "asc" }, include: { payments: { select: { amount: true, method: true, date: true } } } }),
+      prisma.pDCheque.findMany({ where: { customerId: cid, status: { notIn: ["CANCELLED"] } }, orderBy: { chequeDate: "asc" }, include: { invoice: { select: { id: true, invoiceNo: true } } } }),
+      prisma.paymentOnAccount.findMany({ where: { customerId: cid, status: { notIn: ["APPLIED", "REFUNDED"] } }, orderBy: { createdAt: "desc" } }),
     ]);
     const now = new Date();
     const rows = invoices.map(inv => {
@@ -115,16 +118,42 @@ router.get("/statement/:customerId", async (req, res) => {
       return { ...inv, daysPastDue };
     });
     const totalBalance = invoices.reduce((s, i) => s + i.balance, 0);
-    const aging = { current: 0, days30: 0, days60: 0, days90plus: 0 };
+
+    // Aging by days (using dueDate)
+    const aging = { current: 0, days30: 0, days60: 0, days90: 0, days90plus: 0 };
     for (const r of rows) {
       if (r.balance <= 0) continue;
       const d = r.daysPastDue ?? 0;
       if (d <= 0) aging.current += r.balance;
       else if (d <= 30) aging.days30 += r.balance;
       else if (d <= 60) aging.days60 += r.balance;
+      else if (d <= 90) aging.days90 += r.balance;
       else aging.days90plus += r.balance;
     }
-    res.json({ customer, invoices: rows, totalBalance, aging });
+
+    // Aging by months (using invoice date)
+    const startOfMonth = (d: Date, offset: number) => {
+      const m = new Date(d.getFullYear(), d.getMonth() - offset, 1);
+      return m;
+    };
+    const endOfMonth = (d: Date, offset: number) => {
+      return new Date(d.getFullYear(), d.getMonth() - offset + 1, 0, 23, 59, 59);
+    };
+    const agingMonths = { current: 0, m1: 0, m2: 0, m3plus: 0 };
+    for (const r of rows) {
+      if (r.balance <= 0) continue;
+      const invDate = new Date(r.date);
+      if (invDate >= startOfMonth(now, 0)) agingMonths.current += r.balance;
+      else if (invDate >= startOfMonth(now, 1) && invDate <= endOfMonth(now, 1)) agingMonths.m1 += r.balance;
+      else if (invDate >= startOfMonth(now, 2) && invDate <= endOfMonth(now, 2)) agingMonths.m2 += r.balance;
+      else agingMonths.m3plus += r.balance;
+    }
+
+    // Totals for PD cheques and POA
+    const pdTotal = pdCheques.filter(c => c.status === "PENDING").reduce((s, c) => s + c.amount, 0);
+    const poaTotal = paymentsOnAccount.reduce((s, p) => s + p.remaining, 0);
+
+    res.json({ customer, invoices: rows, totalBalance, aging, agingMonths, pdCheques, paymentsOnAccount, pdTotal, poaTotal });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }

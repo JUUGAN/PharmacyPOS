@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
-import { Plus, X, LogIn, LogOut, Trash2, TrendingUp, TrendingDown, AlertCircle, DollarSign, ChevronRight } from "lucide-react";
+import { Plus, X, LogIn, LogOut, Trash2, TrendingUp, TrendingDown, AlertCircle, DollarSign, ChevronRight, CheckCircle, XCircle, Clock } from "lucide-react";
 import { DateRangeFilter } from "../../components/DateRangeFilter";
 import api from "../../lib/api";
 import { useAuthStore } from "../../stores/authStore";
@@ -474,9 +474,381 @@ function EntryRow({ entry, shiftOpen }: { entry: CashierEntry; shiftOpen: boolea
   );
 }
 
+// ─── PD Cheques Tab ───────────────────────────────────────────────────────────
+
+interface Customer { id: string; name: string; code: string; }
+interface PDCheque {
+  id: string; chequeRef: string; amount: number; chequeDate: string;
+  bank?: string; chequeNo?: string; status: string; notes?: string;
+  customer: Customer; invoice?: { invoiceNo: string };
+  createdBy?: { name: string }; approvedBy?: { name: string };
+}
+
+function PDChequesTab() {
+  const qc = useQueryClient();
+  const user = useAuthStore(s => s.user);
+  const [showForm, setShowForm] = useState(false);
+  const { register, handleSubmit, reset, watch } = useForm({
+    defaultValues: { customerId: "", branchId: "", invoiceId: "", amount: "", chequeDate: "", bank: "", chequeNo: "", notes: "" }
+  });
+  const { data: branches } = useQuery<Branch[]>({ queryKey: ["branches"], queryFn: () => api.get("/branches").then(r => r.data), staleTime: 60000 });
+  const { data: customers } = useQuery<Customer[]>({
+    queryKey: ["customers"],
+    queryFn: () => api.get("/business-partners?type=CUSTOMER").then(r => r.data),
+    staleTime: 60000,
+  });
+  const selectedCustomerId = watch("customerId");
+  const { data: invoices } = useQuery({
+    queryKey: ["open-invoices", selectedCustomerId],
+    queryFn: () => api.get(`/sales?customerId=${selectedCustomerId}&paymentStatus=UNPAID,PARTIAL&limit=50`).then(r => r.data?.items ?? r.data),
+    enabled: !!selectedCustomerId,
+  });
+  const { data: cheques, isLoading } = useQuery<PDCheque[]>({
+    queryKey: ["pd-cheques"],
+    queryFn: () => api.get("/pd-cheques").then(r => r.data),
+    refetchInterval: 30000,
+  });
+
+  const create = useMutation({
+    mutationFn: (body: any) => api.post("/pd-cheques", { ...body, amount: parseFloat(body.amount) }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["pd-cheques"] }); reset(); setShowForm(false); },
+  });
+  const approve = useMutation({
+    mutationFn: (id: string) => api.post(`/pd-cheques/${id}/approve`, {}),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["pd-cheques"] }),
+  });
+  const updateStatus = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: string }) => api.post(`/pd-cheques/${id}/status`, { status }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["pd-cheques"] }),
+  });
+
+  const fmt = (n: number) => n.toLocaleString("en-KE", { minimumFractionDigits: 2 });
+  const fmtDate = (s: string) => new Date(s).toLocaleDateString("en-KE", { day: "2-digit", month: "short", year: "numeric" });
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+
+  const statusBadge = (s: string) => {
+    const cls = s === "APPROVED" ? "bg-green-100 text-green-700" : s === "PENDING" ? "bg-yellow-100 text-yellow-700" : s === "BOUNCED" ? "bg-red-100 text-red-700" : "bg-gray-100 text-gray-500";
+    return <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${cls}`}>{s}</span>;
+  };
+
+  const isDue = (c: PDCheque) => c.status === "PENDING" && new Date(c.chequeDate) <= today;
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="text-lg font-semibold text-gray-800">Post-Dated Cheques</h2>
+        <button onClick={() => setShowForm(v => !v)} className="flex items-center gap-2 bg-teal-600 hover:bg-teal-700 text-white px-4 py-2 rounded-lg text-sm font-medium">
+          <Plus size={14} /> Register Cheque
+        </button>
+      </div>
+
+      {showForm && (
+        <div className="bg-white border border-gray-100 rounded-xl p-5 mb-5 shadow-sm">
+          <h3 className="font-medium text-gray-700 mb-4">New PD Cheque</h3>
+          <form onSubmit={handleSubmit(d => create.mutate(d))} className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Customer *</label>
+              <select className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" {...register("customerId", { required: true })}>
+                <option value="">Select customer…</option>
+                {customers?.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Branch *</label>
+              <select className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" {...register("branchId", { required: true })}>
+                <option value="">Select branch…</option>
+                {branches?.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Link to Invoice</label>
+              <select className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" {...register("invoiceId")}>
+                <option value="">— none —</option>
+                {(invoices as any[])?.map((inv: any) => <option key={inv.id} value={inv.id}>{inv.invoiceNo} (KSh {fmt(inv.balance)})</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Amount (KSh) *</label>
+              <input type="number" min="0.01" step="any" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" {...register("amount", { required: true })} />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Cheque Date *</label>
+              <input type="date" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" {...register("chequeDate", { required: true })} />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Bank</label>
+              <input className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="e.g. KCB, Equity" {...register("bank")} />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Cheque No.</label>
+              <input className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" {...register("chequeNo")} />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Notes</label>
+              <input className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" {...register("notes")} />
+            </div>
+            {create.isError && <p className="col-span-2 text-red-500 text-sm">{(create.error as any)?.response?.data?.error ?? "Error saving"}</p>}
+            <div className="col-span-2 flex justify-end gap-3">
+              <button type="button" onClick={() => setShowForm(false)} className="px-4 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50">Cancel</button>
+              <button type="submit" disabled={create.isPending} className="px-5 py-2 rounded-lg bg-teal-600 text-white text-sm font-medium hover:bg-teal-700 disabled:opacity-50">{create.isPending ? "Saving…" : "Register"}</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {isLoading ? <p className="text-gray-400 text-sm">Loading…</p> : (
+        <div className="bg-white rounded-xl border border-gray-100 overflow-hidden">
+          <table className="w-full text-sm">
+            <thead className="bg-gray-50 border-b border-gray-100">
+              <tr>
+                <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Ref</th>
+                <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Customer</th>
+                <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Cheque Date</th>
+                <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Bank / No.</th>
+                <th className="text-right px-4 py-3 text-xs text-gray-500 font-medium">Amount</th>
+                <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Invoice</th>
+                <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Status</th>
+                <th className="px-4 py-3"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {!cheques?.length && (
+                <tr><td colSpan={8} className="text-center py-8 text-gray-400">No PD cheques recorded</td></tr>
+              )}
+              {cheques?.map(c => (
+                <tr key={c.id} className={`border-b border-gray-50 ${isDue(c) ? "bg-amber-50" : "hover:bg-gray-50"}`}>
+                  <td className="px-4 py-3 font-mono text-xs text-teal-700 font-medium">{c.chequeRef}</td>
+                  <td className="px-4 py-3 text-gray-700">{c.customer.name}</td>
+                  <td className="px-4 py-3">
+                    <span className={isDue(c) ? "text-amber-700 font-semibold flex items-center gap-1" : "text-gray-600"}>
+                      {isDue(c) && <Clock size={12} />}{fmtDate(c.chequeDate)}
+                      {isDue(c) && <span className="text-xs text-amber-500 ml-1">DUE</span>}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-gray-500 text-xs">{[c.bank, c.chequeNo].filter(Boolean).join(" / ") || "—"}</td>
+                  <td className="px-4 py-3 text-right font-semibold text-gray-800">KSh {fmt(c.amount)}</td>
+                  <td className="px-4 py-3 text-xs text-gray-500">{c.invoice?.invoiceNo ?? "—"}</td>
+                  <td className="px-4 py-3">{statusBadge(c.status)}</td>
+                  <td className="px-4 py-3">
+                    {c.status === "PENDING" && (
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => { if (confirm(`Approve PD cheque ${c.chequeRef} for KSh ${fmt(c.amount)}? This will create a payment record.`)) approve.mutate(c.id); }}
+                          className="text-xs px-2 py-1 rounded bg-green-100 text-green-700 hover:bg-green-200 flex items-center gap-1"
+                        ><CheckCircle size={11} /> Approve</button>
+                        <button
+                          onClick={() => { if (confirm("Mark as bounced?")) updateStatus.mutate({ id: c.id, status: "BOUNCED" }); }}
+                          className="text-xs px-2 py-1 rounded bg-red-100 text-red-700 hover:bg-red-200 flex items-center gap-1"
+                        ><XCircle size={11} /> Bounce</button>
+                        <button
+                          onClick={() => { if (confirm("Cancel this cheque?")) updateStatus.mutate({ id: c.id, status: "CANCELLED" }); }}
+                          className="text-xs px-2 py-1 rounded bg-gray-100 text-gray-600 hover:bg-gray-200"
+                        >Cancel</button>
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Payments on Account Tab ─────────────────────────────────────────────────
+
+interface PaymentOnAccount {
+  id: string; refNo: string; amount: number; remaining: number;
+  method: string; date: string; mpesaRef?: string; notes?: string; status: string;
+  customer: Customer;
+  applications?: { invoiceId: string; amount: number; invoice?: { invoiceNo: string } }[];
+}
+
+function PaymentsOnAccountTab() {
+  const qc = useQueryClient();
+  const [showForm, setShowForm] = useState(false);
+  const [applyTarget, setApplyTarget] = useState<PaymentOnAccount | null>(null);
+  const { register, handleSubmit, reset, watch } = useForm({
+    defaultValues: { customerId: "", branchId: "", amount: "", method: "CASH", date: "", mpesaRef: "", notes: "" }
+  });
+  const { register: regApply, handleSubmit: handleApply, reset: resetApply } = useForm({
+    defaultValues: { invoiceId: "", amount: "" }
+  });
+  const { data: branches } = useQuery<Branch[]>({ queryKey: ["branches"], queryFn: () => api.get("/branches").then(r => r.data), staleTime: 60000 });
+  const { data: customers } = useQuery<Customer[]>({
+    queryKey: ["customers"],
+    queryFn: () => api.get("/business-partners?type=CUSTOMER").then(r => r.data),
+    staleTime: 60000,
+  });
+  const selectedCustomerId = applyTarget?.customer?.id ?? "";
+  const { data: invoices } = useQuery({
+    queryKey: ["open-invoices", selectedCustomerId],
+    queryFn: () => api.get(`/sales?customerId=${selectedCustomerId}&paymentStatus=UNPAID,PARTIAL&limit=50`).then(r => r.data?.items ?? r.data),
+    enabled: !!selectedCustomerId,
+  });
+  const { data: poas, isLoading } = useQuery<PaymentOnAccount[]>({
+    queryKey: ["payments-on-account"],
+    queryFn: () => api.get("/payments-on-account").then(r => r.data),
+    refetchInterval: 30000,
+  });
+
+  const create = useMutation({
+    mutationFn: (body: any) => api.post("/payments-on-account", { ...body, amount: parseFloat(body.amount) }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["payments-on-account"] }); reset(); setShowForm(false); },
+  });
+  const apply = useMutation({
+    mutationFn: ({ id, ...body }: any) => api.post(`/payments-on-account/${id}/apply`, { ...body, amount: parseFloat(body.amount) }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["payments-on-account"] }); resetApply(); setApplyTarget(null); },
+  });
+
+  const fmt = (n: number) => n.toLocaleString("en-KE", { minimumFractionDigits: 2 });
+  const fmtDate = (s: string) => new Date(s).toLocaleDateString("en-KE", { day: "2-digit", month: "short", year: "numeric" });
+
+  const statusBadge = (s: string) => {
+    const cls = s === "AVAILABLE" ? "bg-green-100 text-green-700" : s === "PARTIAL" ? "bg-yellow-100 text-yellow-700" : "bg-gray-100 text-gray-500";
+    return <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${cls}`}>{s}</span>;
+  };
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="text-lg font-semibold text-gray-800">Payments on Account</h2>
+        <button onClick={() => setShowForm(v => !v)} className="flex items-center gap-2 bg-teal-600 hover:bg-teal-700 text-white px-4 py-2 rounded-lg text-sm font-medium">
+          <Plus size={14} /> Register Payment
+        </button>
+      </div>
+
+      {showForm && (
+        <div className="bg-white border border-gray-100 rounded-xl p-5 mb-5 shadow-sm">
+          <h3 className="font-medium text-gray-700 mb-4">New Payment on Account</h3>
+          <form onSubmit={handleSubmit(d => create.mutate(d))} className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Customer *</label>
+              <select className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" {...register("customerId", { required: true })}>
+                <option value="">Select customer…</option>
+                {customers?.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Branch *</label>
+              <select className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" {...register("branchId", { required: true })}>
+                <option value="">Select branch…</option>
+                {branches?.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Amount (KSh) *</label>
+              <input type="number" min="0.01" step="any" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" {...register("amount", { required: true })} />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Payment Method *</label>
+              <select className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" {...register("method")}>
+                {["CASH", "MPESA", "CARD", "BANK", "CHEQUE"].map(m => <option key={m} value={m}>{m}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Date</label>
+              <input type="date" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" {...register("date")} />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">M-Pesa Ref / Reference</label>
+              <input className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" {...register("mpesaRef")} />
+            </div>
+            <div className="col-span-2">
+              <label className="block text-xs font-medium text-gray-500 mb-1">Notes</label>
+              <input className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" {...register("notes")} />
+            </div>
+            {create.isError && <p className="col-span-2 text-red-500 text-sm">{(create.error as any)?.response?.data?.error ?? "Error saving"}</p>}
+            <div className="col-span-2 flex justify-end gap-3">
+              <button type="button" onClick={() => setShowForm(false)} className="px-4 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50">Cancel</button>
+              <button type="submit" disabled={create.isPending} className="px-5 py-2 rounded-lg bg-teal-600 text-white text-sm font-medium hover:bg-teal-700 disabled:opacity-50">{create.isPending ? "Saving…" : "Register"}</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Apply to invoice dialog */}
+      {applyTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-white rounded-xl shadow-2xl w-full max-w-sm mx-4">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
+              <div>
+                <h2 className="font-semibold text-gray-800">Apply to Invoice</h2>
+                <p className="text-xs text-gray-500">{applyTarget.refNo} · Available: KSh {fmt(applyTarget.remaining)}</p>
+              </div>
+              <button onClick={() => setApplyTarget(null)} className="text-gray-400 hover:text-gray-600"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleApply(d => apply.mutate({ id: applyTarget.id, ...d }))} className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">Invoice *</label>
+                <select className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" {...regApply("invoiceId", { required: true })}>
+                  <option value="">Select invoice…</option>
+                  {(invoices as any[])?.map((inv: any) => <option key={inv.id} value={inv.id}>{inv.invoiceNo} — balance KSh {fmt(inv.balance)}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">Amount to Apply (KSh) *</label>
+                <input type="number" min="0.01" step="any" max={applyTarget.remaining} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" {...regApply("amount", { required: true })} defaultValue={applyTarget.remaining.toFixed(2)} />
+              </div>
+              {apply.isError && <p className="text-red-500 text-sm">{(apply.error as any)?.response?.data?.error ?? "Error"}</p>}
+              <div className="flex justify-end gap-3">
+                <button type="button" onClick={() => setApplyTarget(null)} className="px-4 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50">Cancel</button>
+                <button type="submit" disabled={apply.isPending} className="px-5 py-2 rounded-lg bg-teal-600 text-white text-sm font-medium hover:bg-teal-700 disabled:opacity-50">{apply.isPending ? "Applying…" : "Apply"}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {isLoading ? <p className="text-gray-400 text-sm">Loading…</p> : (
+        <div className="bg-white rounded-xl border border-gray-100 overflow-hidden">
+          <table className="w-full text-sm">
+            <thead className="bg-gray-50 border-b border-gray-100">
+              <tr>
+                <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Ref</th>
+                <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Customer</th>
+                <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Date</th>
+                <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Method</th>
+                <th className="text-right px-4 py-3 text-xs text-gray-500 font-medium">Amount</th>
+                <th className="text-right px-4 py-3 text-xs text-gray-500 font-medium">Remaining</th>
+                <th className="text-left px-4 py-3 text-xs text-gray-500 font-medium">Status</th>
+                <th className="px-4 py-3"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {!poas?.length && (
+                <tr><td colSpan={8} className="text-center py-8 text-gray-400">No payments on account recorded</td></tr>
+              )}
+              {poas?.map(p => (
+                <tr key={p.id} className="border-b border-gray-50 hover:bg-gray-50">
+                  <td className="px-4 py-3 font-mono text-xs text-teal-700 font-medium">{p.refNo}</td>
+                  <td className="px-4 py-3 text-gray-700">{p.customer.name}</td>
+                  <td className="px-4 py-3 text-gray-500 text-xs">{fmtDate(p.date)}</td>
+                  <td className="px-4 py-3 text-gray-500 text-xs">{p.method}{p.mpesaRef ? ` · ${p.mpesaRef}` : ""}</td>
+                  <td className="px-4 py-3 text-right font-medium text-gray-700">KSh {fmt(p.amount)}</td>
+                  <td className={`px-4 py-3 text-right font-semibold ${p.remaining > 0 ? "text-teal-700" : "text-gray-400"}`}>KSh {fmt(p.remaining)}</td>
+                  <td className="px-4 py-3">{statusBadge(p.status)}</td>
+                  <td className="px-4 py-3">
+                    {p.remaining > 0 && (
+                      <button onClick={() => setApplyTarget(p)} className="text-xs px-2 py-1 rounded bg-teal-100 text-teal-700 hover:bg-teal-200">Apply</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 type ActiveTab = "all" | "payments" | "expenses" | "invoices";
+type MainTab = "shift" | "pd-cheques" | "poa";
 
 export default function CashierPage() {
   const qc = useQueryClient();
@@ -487,6 +859,7 @@ export default function CashierPage() {
   const [showClose, setShowClose] = useState(false);
   const [showEntry, setShowEntry] = useState<EntryType | null>(null);
   const [tab, setTab] = useState<ActiveTab>("invoices");
+  const [mainTab, setMainTab] = useState<MainTab>("shift");
 
   const { data: shift, isLoading } = useQuery<CashierShift | null>({
     queryKey: ["cashier-current"],
@@ -513,6 +886,17 @@ export default function CashierPage() {
 
   return (
     <div className="p-6 max-w-6xl mx-auto">
+      {/* Main tabs */}
+      <div className="flex gap-1 bg-gray-100 rounded-xl p-1 mb-5 w-fit">
+        {([["shift", "Cashier Shift"], ["pd-cheques", "PD Cheques"], ["poa", "Payments on Account"]] as [MainTab, string][]).map(([t, label]) => (
+          <button key={t} onClick={() => setMainTab(t)} className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${mainTab === t ? "bg-white text-teal-700 shadow-sm" : "text-gray-500 hover:text-gray-700"}`}>{label}</button>
+        ))}
+      </div>
+
+      {mainTab === "pd-cheques" && <PDChequesTab />}
+      {mainTab === "poa" && <PaymentsOnAccountTab />}
+
+      {mainTab === "shift" && <>
       {/* Header */}
       <div className="flex items-center justify-between mb-5">
         <div>
@@ -617,6 +1001,7 @@ export default function CashierPage() {
       {showOpen && <OpenShiftDialog onClose={() => setShowOpen(false)} />}
       {showClose && shift && <CloseShiftDialog shift={shift} onClose={() => setShowClose(false)} />}
       {showEntry && shift && <EntryDialog shiftId={shift.id} defaultType={showEntry} onClose={() => setShowEntry(null)} />}
+      </>}
     </div>
   );
 }

@@ -39,6 +39,10 @@ model User {
   supplierInvoicesPosted  SupplierInvoice[] @relation("SIPosted")
   paymentsCollected        Payment[]         @relation("PaymentCollectedBy")
   cashierEntriesCreated    CashierEntry[]    @relation("CashierEntryCreatedBy")
+  pdChequesCreated         PDCheque[]        @relation("PDChequeCreatedBy")
+  pdChequesApproved        PDCheque[]        @relation("PDChequeApprovedBy")
+  poaCreated               PaymentOnAccount[] @relation("POACreatedBy")
+  poaApplicationsCreated   POAApplication[]  @relation("POAApplicationCreatedBy")
 }
 
 // ─── MASTERS ─────────────────────────────────────────────────────────────────
@@ -66,6 +70,8 @@ model Branch {
   quotations        Quotation[]
   cashierShifts     CashierShift[]
   supplierInvoices  SupplierInvoice[]  @relation("BranchSupplierInvoices")
+  pdCheques         PDCheque[]
+  paymentsOnAccount PaymentOnAccount[]
 }
 
 model Warehouse {
@@ -112,6 +118,8 @@ model BusinessPartner {
   itemSuppliers    ItemSupplier[]
   quotations       Quotation[]
   supplierInvoices SupplierInvoice[] @relation("SupplierInvoices")
+  pdCheques        PDCheque[]
+  paymentsOnAccount PaymentOnAccount[]
 }
 
 model ItemCategory {
@@ -601,6 +609,8 @@ model Invoice {
   items          InvoiceItem[]
   payments       Payment[]
   etrSubmission  EtrSubmission?
+  pdCheques      PDCheque[]
+  poaApplications POAApplication[]
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
 }
@@ -777,4 +787,64 @@ model Asset {
   notes              String?
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
+}
+
+// ─── POST-DATED CHEQUES ───────────────────────────────────────────────────────
+// Status: PENDING | APPROVED | BOUNCED | CANCELLED
+model PDCheque {
+  id           String          @id @default(cuid())
+  chequeRef    String          @unique
+  customerId   String
+  customer     BusinessPartner @relation(fields: [customerId], references: [id])
+  branchId     String
+  branch       Branch          @relation(fields: [branchId], references: [id])
+  invoiceId    String?
+  invoice      Invoice?        @relation(fields: [invoiceId], references: [id])
+  amount       Float
+  chequeDate   DateTime
+  bank         String?
+  chequeNo     String?
+  status       String          @default("PENDING")
+  notes        String?
+  createdById  String?
+  createdBy    User?           @relation("PDChequeCreatedBy", fields: [createdById], references: [id])
+  approvedById String?
+  approvedBy   User?           @relation("PDChequeApprovedBy", fields: [approvedById], references: [id])
+  approvedAt   DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+}
+
+// ─── PAYMENTS ON ACCOUNT ──────────────────────────────────────────────────────
+// Status: AVAILABLE | PARTIAL | APPLIED | REFUNDED
+model PaymentOnAccount {
+  id          String          @id @default(cuid())
+  refNo       String          @unique
+  customerId  String
+  customer    BusinessPartner @relation(fields: [customerId], references: [id])
+  branchId    String
+  branch      Branch          @relation(fields: [branchId], references: [id])
+  amount      Float
+  remaining   Float
+  method      String
+  date        DateTime        @default(now())
+  mpesaRef    String?
+  notes       String?
+  status      String          @default("AVAILABLE")
+  createdById String?
+  createdBy   User?           @relation("POACreatedBy", fields: [createdById], references: [id])
+  createdAt   DateTime        @default(now())
+  applications POAApplication[]
+}
+
+model POAApplication {
+  id          String           @id @default(cuid())
+  poaId       String
+  poa         PaymentOnAccount @relation(fields: [poaId], references: [id])
+  invoiceId   String
+  invoice     Invoice          @relation(fields: [invoiceId], references: [id])
+  amount      Float
+  date        DateTime         @default(now())
+  createdById String?
+  createdBy   User?            @relation("POAApplicationCreatedBy", fields: [createdById], references: [id])
 }

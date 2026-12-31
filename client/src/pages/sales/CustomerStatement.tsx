@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Printer, AlertTriangle } from "lucide-react";
+import { Printer, AlertTriangle, Clock, Wallet } from "lucide-react";
 import { DatePicker } from "../../components/ui/DatePicker";
 import api from "../../lib/api";
 import { printCustomerStatementA4 } from "../../lib/printTemplates";
@@ -9,11 +9,14 @@ import { usePrintSettings } from "../../hooks/usePrintSettings";
 function fmt(n: number) { return n.toLocaleString("en-KE", { minimumFractionDigits: 2 }); }
 function fmtDate(d: string) { return new Date(d).toLocaleDateString("en-KE"); }
 
+type AgingMode = "days" | "months";
+
 export default function CustomerStatement() {
   const [customerId, setCustomerId] = useState("");
   const [dateFrom, setDateFrom] = useState(() => { const d = new Date(); d.setDate(1); d.setMonth(0); return d.toISOString().slice(0, 10); });
   const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [fetchTrigger, setFetchTrigger] = useState(0);
+  const [agingMode, setAgingMode] = useState<AgingMode>("days");
   const ps = usePrintSettings();
 
   const { data: customers = [] } = useQuery<any[]>({
@@ -93,20 +96,51 @@ export default function CustomerStatement() {
               </div>
             </div>
 
-            {/* Aging buckets */}
-            <div className="grid grid-cols-4 gap-3">
-              {[
-                { label: "Current", value: statement.aging.current, color: "bg-green-50 text-green-700 border-green-100" },
-                { label: "1–30 Days", value: statement.aging.days30, color: "bg-yellow-50 text-yellow-700 border-yellow-100" },
-                { label: "31–60 Days", value: statement.aging.days60, color: "bg-orange-50 text-orange-700 border-orange-100" },
-                { label: "60+ Days", value: statement.aging.days90plus, color: "bg-red-50 text-red-700 border-red-100" },
-              ].map(b => (
-                <div key={b.label} className={`rounded-xl border p-3 text-center ${b.color}`}>
-                  <p className="text-xs font-medium opacity-70 mb-1">{b.label}</p>
-                  <p className="text-sm font-bold">KSh {fmt(b.value)}</p>
-                </div>
+            {/* Aging mode toggle */}
+            <div className="flex items-center gap-2 mb-3">
+              <span className="text-xs text-gray-400 font-medium">Aging by:</span>
+              {(["days", "months"] as AgingMode[]).map(m => (
+                <button key={m} onClick={() => setAgingMode(m)}
+                  className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors ${agingMode === m ? "bg-teal-600 text-white border-teal-600" : "bg-white text-gray-500 border-gray-200 hover:border-teal-300"}`}>
+                  {m === "days" ? "Days" : "Months"}
+                </button>
               ))}
             </div>
+
+            {/* Aging by days */}
+            {agingMode === "days" && (
+              <div className="grid grid-cols-5 gap-2">
+                {[
+                  { label: "Current", value: statement.aging.current, color: "bg-green-50 text-green-700 border-green-100" },
+                  { label: "1–30 Days", value: statement.aging.days30, color: "bg-yellow-50 text-yellow-700 border-yellow-100" },
+                  { label: "31–60 Days", value: statement.aging.days60, color: "bg-orange-50 text-orange-700 border-orange-100" },
+                  { label: "61–90 Days", value: statement.aging.days90, color: "bg-orange-100 text-orange-800 border-orange-200" },
+                  { label: "90+ Days", value: statement.aging.days90plus, color: "bg-red-50 text-red-700 border-red-100" },
+                ].map(b => (
+                  <div key={b.label} className={`rounded-xl border p-3 text-center ${b.color}`}>
+                    <p className="text-xs font-medium opacity-70 mb-1">{b.label}</p>
+                    <p className="text-sm font-bold">KSh {fmt(b.value)}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Aging by months */}
+            {agingMode === "months" && (
+              <div className="grid grid-cols-4 gap-3">
+                {[
+                  { label: "Current Month", value: statement.agingMonths?.current ?? 0, color: "bg-green-50 text-green-700 border-green-100" },
+                  { label: "1 Month Ago", value: statement.agingMonths?.m1 ?? 0, color: "bg-yellow-50 text-yellow-700 border-yellow-100" },
+                  { label: "2 Months Ago", value: statement.agingMonths?.m2 ?? 0, color: "bg-orange-50 text-orange-700 border-orange-100" },
+                  { label: "3+ Months", value: statement.agingMonths?.m3plus ?? 0, color: "bg-red-50 text-red-700 border-red-100" },
+                ].map(b => (
+                  <div key={b.label} className={`rounded-xl border p-3 text-center ${b.color}`}>
+                    <p className="text-xs font-medium opacity-70 mb-1">{b.label}</p>
+                    <p className="text-sm font-bold">KSh {fmt(b.value)}</p>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Invoice table */}
@@ -159,6 +193,80 @@ export default function CustomerStatement() {
               </tfoot>
             </table>
           </div>
+
+          {/* PD Cheques */}
+          {statement.pdCheques?.length > 0 && (
+            <div className="bg-white rounded-xl border border-amber-100 overflow-hidden mt-4">
+              <div className="flex items-center gap-2 px-4 py-3 bg-amber-50 border-b border-amber-100">
+                <Clock size={14} className="text-amber-600" />
+                <h3 className="text-sm font-semibold text-amber-800">Post-Dated Cheques</h3>
+                <span className="ml-auto text-xs text-amber-600 font-medium">Pending: KSh {fmt(statement.pdTotal ?? 0)}</span>
+              </div>
+              <table className="w-full text-sm">
+                <thead className="bg-amber-50/50 border-b border-amber-50">
+                  <tr>
+                    <th className="text-left px-4 py-2 text-xs text-gray-500 font-medium">Ref</th>
+                    <th className="text-left px-4 py-2 text-xs text-gray-500 font-medium">Cheque Date</th>
+                    <th className="text-left px-4 py-2 text-xs text-gray-500 font-medium">Bank / No.</th>
+                    <th className="text-left px-4 py-2 text-xs text-gray-500 font-medium">Invoice</th>
+                    <th className="text-right px-4 py-2 text-xs text-gray-500 font-medium">Amount</th>
+                    <th className="text-left px-4 py-2 text-xs text-gray-500 font-medium">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {statement.pdCheques.map((c: any) => (
+                    <tr key={c.id} className="border-b border-gray-50">
+                      <td className="px-4 py-2 font-mono text-xs text-teal-700">{c.chequeRef}</td>
+                      <td className="px-4 py-2 text-gray-600">{fmtDate(c.chequeDate)}</td>
+                      <td className="px-4 py-2 text-gray-500 text-xs">{[c.bank, c.chequeNo].filter(Boolean).join(" / ") || "—"}</td>
+                      <td className="px-4 py-2 text-xs text-gray-500">{c.invoice?.invoiceNo ?? "—"}</td>
+                      <td className="px-4 py-2 text-right font-medium text-gray-700">KSh {fmt(c.amount)}</td>
+                      <td className="px-4 py-2">
+                        <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${c.status === "APPROVED" ? "bg-green-100 text-green-700" : c.status === "PENDING" ? "bg-yellow-100 text-yellow-700" : c.status === "BOUNCED" ? "bg-red-100 text-red-700" : "bg-gray-100 text-gray-500"}`}>{c.status}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Payments on Account */}
+          {statement.paymentsOnAccount?.length > 0 && (
+            <div className="bg-white rounded-xl border border-teal-100 overflow-hidden mt-4">
+              <div className="flex items-center gap-2 px-4 py-3 bg-teal-50 border-b border-teal-100">
+                <Wallet size={14} className="text-teal-600" />
+                <h3 className="text-sm font-semibold text-teal-800">Payments on Account (Unapplied)</h3>
+                <span className="ml-auto text-xs text-teal-700 font-medium">Available: KSh {fmt(statement.poaTotal ?? 0)}</span>
+              </div>
+              <table className="w-full text-sm">
+                <thead className="bg-teal-50/50 border-b border-teal-50">
+                  <tr>
+                    <th className="text-left px-4 py-2 text-xs text-gray-500 font-medium">Ref</th>
+                    <th className="text-left px-4 py-2 text-xs text-gray-500 font-medium">Date</th>
+                    <th className="text-left px-4 py-2 text-xs text-gray-500 font-medium">Method</th>
+                    <th className="text-right px-4 py-2 text-xs text-gray-500 font-medium">Amount</th>
+                    <th className="text-right px-4 py-2 text-xs text-gray-500 font-medium">Remaining</th>
+                    <th className="text-left px-4 py-2 text-xs text-gray-500 font-medium">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {statement.paymentsOnAccount.map((p: any) => (
+                    <tr key={p.id} className="border-b border-gray-50">
+                      <td className="px-4 py-2 font-mono text-xs text-teal-700">{p.refNo}</td>
+                      <td className="px-4 py-2 text-gray-600">{fmtDate(p.date)}</td>
+                      <td className="px-4 py-2 text-xs text-gray-500">{p.method}</td>
+                      <td className="px-4 py-2 text-right font-medium text-gray-700">KSh {fmt(p.amount)}</td>
+                      <td className="px-4 py-2 text-right font-semibold text-teal-700">KSh {fmt(p.remaining)}</td>
+                      <td className="px-4 py-2">
+                        <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${p.status === "AVAILABLE" ? "bg-green-100 text-green-700" : p.status === "PARTIAL" ? "bg-yellow-100 text-yellow-700" : "bg-gray-100 text-gray-500"}`}>{p.status}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </>
       )}
 
