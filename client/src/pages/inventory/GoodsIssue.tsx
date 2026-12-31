@@ -93,6 +93,7 @@ export default function GoodsIssue() {
   const [reason, setReason] = useState("");
   const [reference, setReference] = useState("");
   const [lines, setLines] = useState<IssueLine[]>([emptyLine()]);
+  const [flashItemId, setFlashItemId] = useState<string | null>(null);
   const { data: viewDoc, isLoading: viewLoading } = useQuery({
     queryKey: ["goods-issue-doc", openRef],
     queryFn: () => api.get(`/inventory/goods-issue/${openRef}`).then(r => r.data),
@@ -121,6 +122,12 @@ export default function GoodsIssue() {
   }
 
   async function handleItemSelect(i: number, item: SearchItem) {
+    const dupIdx = lines.findIndex((l, idx) => idx !== i && l.itemId === item.id);
+    if (dupIdx >= 0) {
+      setFlashItemId(item.id);
+      setTimeout(() => setFlashItemId(null), 1500);
+      return;
+    }
     updateLine(i, { itemId: item.id, itemName: item.name, batchNo: "", batchCost: 0, batchAvailable: 0, batches: [], loadingBatches: true });
     if (branchId) {
       try {
@@ -249,7 +256,10 @@ export default function GoodsIssue() {
 
           <div className="divide-y">
             {lines.map((line, i) => (
-              <div key={i} className="p-3">
+              <div key={i} className={`p-3 transition-colors ${line.itemId === flashItemId ? "bg-amber-50 border-l-4 border-l-amber-400" : ""}`}>
+                {line.itemId === flashItemId && (
+                  <div className="text-xs font-semibold text-amber-700 bg-amber-100 border border-amber-300 rounded px-2 py-1 mb-2">Already in document — adjust quantity on that line</div>
+                )}
                 <div className="grid grid-cols-12 gap-2 items-center">
                   {/* Item search */}
                   <div className="col-span-4">

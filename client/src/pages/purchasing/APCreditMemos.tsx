@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, X, Search, ChevronDown, ChevronRight, FileText } from "lucide-react";
+import { Plus, X, Search, ChevronDown, ChevronRight, FileText, Eye, Printer } from "lucide-react";
 import { DatePicker } from "../../components/ui/DatePicker";
 import api from "../../lib/api";
 import { DateRangeFilter } from "../../components/DateRangeFilter";
+import { printAPCreditMemoA4 } from "../../lib/printTemplates";
+import { usePrintSettings } from "../../hooks/usePrintSettings";
 
 interface Supplier { id: string; code: string; name: string; }
 interface Branch { id: string; name: string; }
@@ -275,8 +277,70 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
+function APMemoDetailDialog({ memo, onClose }: { memo: APMemo; onClose: () => void }) {
+  const ps = usePrintSettings();
+  const { data: full } = useQuery({
+    queryKey: ["ap-memo-detail", memo.id],
+    queryFn: () => api.get(`/supplier-invoices/${memo.id}`).then(r => r.data),
+  });
+  const data = full ?? memo;
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 overflow-y-auto py-6">
+      <div className="bg-white rounded-xl shadow-2xl w-full max-w-2xl mx-4">
+        <div className="flex items-center justify-between px-6 py-4 border-b">
+          <div>
+            <h2 className="text-lg font-semibold text-gray-800">{data.invoiceNo}</h2>
+            <p className="text-xs text-gray-400 mt-0.5">{(data as any).baseSI?.invoiceNo ? `Base: ${(data as any).baseSI.invoiceNo}` : "Manual A/P credit memo"}</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button onClick={() => printAPCreditMemoA4(data, ps)} className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 text-gray-700 text-xs font-medium rounded-lg hover:bg-gray-200">
+              <Printer size={12} /> Print
+            </button>
+            <button onClick={onClose}><X size={20} className="text-gray-400 hover:text-gray-600" /></button>
+          </div>
+        </div>
+        <div className="p-6 space-y-4 text-sm">
+          <div className="grid grid-cols-2 gap-3">
+            <div><span className="text-gray-500">Supplier: </span><span className="font-medium">{data.supplier?.name}</span></div>
+            <div><span className="text-gray-500">Branch: </span><span className="font-medium">{data.branch?.name}</span></div>
+            <div><span className="text-gray-500">Date: </span><span className="font-medium">{new Date(data.date).toLocaleDateString("en-KE")}</span></div>
+            {(data as any).baseSI && <div><span className="text-gray-500">Base SI: </span><span className="font-mono font-medium text-orange-600">{(data as any).baseSI.invoiceNo}</span></div>}
+          </div>
+          {data.notes && <p className="bg-yellow-50 border border-yellow-100 rounded-lg px-3 py-2 text-sm text-yellow-800">📝 {data.notes}</p>}
+          <table className="w-full text-sm border-collapse">
+            <thead>
+              <tr className="bg-gray-50 text-xs text-gray-500 uppercase">
+                <th className="text-left px-3 py-2 font-medium">Item</th>
+                <th className="text-right px-3 py-2 font-medium">Qty</th>
+                <th className="text-right px-3 py-2 font-medium">Unit Cost</th>
+                <th className="text-right px-3 py-2 font-medium">Amount</th>
+                <th className="text-left px-3 py-2 font-medium">Batch</th>
+                <th className="text-left px-3 py-2 font-medium">Expiry</th>
+              </tr>
+            </thead>
+            <tbody>
+              {((data as any).items ?? []).map((it: any) => (
+                <tr key={it.id} className="border-b border-gray-100">
+                  <td className="px-3 py-2">{it.item?.name}</td>
+                  <td className="px-3 py-2 text-right">{it.quantity}</td>
+                  <td className="px-3 py-2 text-right">{fmt(it.unitCost)}</td>
+                  <td className="px-3 py-2 text-right font-medium">{fmt(Math.abs(it.amount))}</td>
+                  <td className="px-3 py-2 font-mono text-xs text-gray-500">{it.batchNo ?? "—"}</td>
+                  <td className="px-3 py-2 text-xs text-gray-500">{it.expiryDate ? new Date(it.expiryDate).toLocaleDateString("en-KE") : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="text-right font-semibold text-red-600 text-base">Total Credit: KSh {fmt(Math.abs(data.total))}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function APCreditMemos() {
   const [showCreate, setShowCreate] = useState(false);
+  const [viewMemo, setViewMemo] = useState<APMemo | undefined>();
   const [search, setSearch] = useState("");
   const [dateFrom, setDateFrom] = useState(() => { const d = new Date(); d.setDate(1); return d.toISOString().slice(0, 10); });
   const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
@@ -330,13 +394,14 @@ export default function APCreditMemos() {
             ) : data?.data.length === 0 ? (
               <tr><td colSpan={6} className="text-center py-12 text-gray-400">No A/P credit memos found</td></tr>
             ) : data?.data.map(m => (
-              <tr key={m.id} className="border-b border-gray-50 hover:bg-gray-50">
+              <tr key={m.id} className="border-b border-gray-50 hover:bg-gray-50 cursor-pointer" onClick={() => setViewMemo(m)}>
                 <td className="px-4 py-3 font-mono text-xs text-orange-700 font-medium">{m.invoiceNo}</td>
                 <td className="px-4 py-3 font-mono text-xs text-gray-500">{(m as any).baseSI?.invoiceNo ?? <span className="text-gray-300 italic">Manual</span>}</td>
                 <td className="px-4 py-3 text-gray-700">{m.supplier?.name}</td>
                 <td className="px-4 py-3 text-gray-500">{m.branch?.name}</td>
                 <td className="px-4 py-3 text-gray-500">{new Date(m.date).toLocaleDateString()}</td>
                 <td className="px-4 py-3 text-right font-medium text-red-600">KSh {Math.abs(m.total).toLocaleString("en-KE", { minimumFractionDigits: 2 })}</td>
+                <td className="px-4 py-3"><Eye size={14} className="text-gray-400 hover:text-orange-600" /></td>
               </tr>
             ))}
           </tbody>
@@ -344,6 +409,7 @@ export default function APCreditMemos() {
       </div>
 
       {showCreate && <CreateDialog onClose={() => setShowCreate(false)} />}
+      {viewMemo && <APMemoDetailDialog memo={viewMemo} onClose={() => setViewMemo(undefined)} />}
     </div>
   );
 }

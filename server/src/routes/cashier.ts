@@ -69,15 +69,35 @@ router.put("/shifts/:id/close", async (req, res) => {
 // Add entry to shift
 router.post("/shifts/:id/entries", async (req, res) => {
   const data = EntrySchema.parse(req.body);
+  const userId = (req as any).user?.userId;
   const shift = await prisma.cashierShift.findUniqueOrThrow({ where: { id: req.params.id } });
   if (shift.status !== "OPEN") { res.status(400).json({ error: "Shift is closed" }); return; }
-  const entry = await prisma.cashierEntry.create({ data: { ...data, shiftId: req.params.id } });
+  const entry = await prisma.cashierEntry.create({ data: { ...data, shiftId: req.params.id, createdById: userId } });
   res.status(201).json(entry);
 });
 
-// Delete entry
-router.delete("/entries/:id", async (req, res) => {
-  await prisma.cashierEntry.delete({ where: { id: req.params.id } });
+// Reverse entry (creates a cancelling entry — no hard deletes)
+router.post("/entries/:id/reverse", async (req, res) => {
+  const userId = (req as any).user?.userId;
+  const original = await prisma.cashierEntry.findUniqueOrThrow({ where: { id: req.params.id } });
+  if (original.isReversed) { res.status(400).json({ error: "Entry already reversed" }); return; }
+  if (original.isReversal) { res.status(400).json({ error: "Cannot reverse a reversal entry" }); return; }
+  await prisma.$transaction([
+    prisma.cashierEntry.create({
+      data: {
+        shiftId: original.shiftId,
+        type: original.type,
+        method: original.method,
+        amount: -Math.abs(original.amount),
+        reference: original.reference,
+        description: `REVERSAL of: ${original.description || original.id}`,
+        createdById: userId,
+        isReversal: true,
+        reversalOf: original.id,
+      },
+    }),
+    prisma.cashierEntry.update({ where: { id: original.id }, data: { isReversed: true } }),
+  ]);
   res.json({ success: true });
 });
 
@@ -101,6 +121,7 @@ const PAYMENT_METHODS = ["CASH", "MPESA", "CARD", "BANK", "INSURANCE", "CREDIT",
 
 // Collect payment(s) on a posted invoice — supports split payment across multiple methods
 router.post("/invoices/:id/collect", async (req, res) => {
+  const userId = (req as any).user?.userId;
   const data = z.object({
     payments: z.array(z.object({
       method: z.enum(PAYMENT_METHODS),
@@ -132,6 +153,7 @@ router.post("/invoices/:id/collect", async (req, res) => {
           method: p.method,
           amount: p.amount,
           mpesaRef: p.reference,
+          collectedById: userId ?? null,
         },
       });
       // Record in cashier shift entries so it shows up in the cashier ledger
@@ -144,6 +166,7 @@ router.post("/invoices/:id/collect", async (req, res) => {
             amount: p.amount,
             reference: p.reference,
             description: `Invoice ${invoice.invoiceNo}`,
+            createdById: userId ?? null,
           },
         });
       }
@@ -163,7 +186,11 @@ router.get("/shifts/:id/summary", async (req, res) => {
   const shiftEnd = shift.closedAt ? new Date(shift.closedAt) : new Date();
 
   const [entries, posPayments] = await Promise.all([
-    prisma.cashierEntry.findMany({ where: { shiftId: req.params.id }, orderBy: { createdAt: "desc" } }),
+    prisma.cashierEntry.findMany({
+      where: { shiftId: req.params.id },
+      orderBy: { createdAt: "desc" },
+      include: { createdBy: { select: { id: true, name: true } } },
+    }),
     prisma.payment.groupBy({
       by: ["method"],
       where: { date: { gte: shiftStart, lte: shiftEnd } },

@@ -4,6 +4,9 @@ import { Plus, X, Search, ChevronDown, ChevronRight, FileText, Eye, Printer } fr
 import { DatePicker } from "../../components/ui/DatePicker";
 import api from "../../lib/api";
 import { DateRangeFilter } from "../../components/DateRangeFilter";
+import { printARCreditMemoA4 } from "../../lib/printTemplates";
+import { usePrintSettings } from "../../hooks/usePrintSettings";
+import { ConfirmPostedDialog } from "../../components/ConfirmPostedDialog";
 
 interface Customer { id: string; code: string; name: string; }
 interface Branch { id: string; name: string; }
@@ -35,6 +38,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
   const [selectedLines, setSelectedLines] = useState<SelectedLine[]>([]);
   const [manualMode, setManualMode] = useState(false);
   const [error, setError] = useState("");
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const { data: invoices, isLoading: invLoading } = useQuery<{ data: Invoice[] }>({
     queryKey: ["ar-inv-pick", customerId, branchId, dateFrom, dateTo, fetchTrigger],
@@ -117,11 +121,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
     onError: (e: any) => setError(e.response?.data?.error ?? "Error saving"),
   });
 
-  function submit() {
-    if (!branchId) { setError("Select a branch"); return; }
-    if (selectedLines.length === 0 && !manualMode) { setError("Select at least one item to credit, or switch to manual mode"); return; }
-    if ((selectedLines.length === 0 || manualMode) && !notes.trim()) { setError("A reason/comment is required when no base document is linked"); return; }
-    // Find the base invoice id — take the first line's invoice
+  function doSave() {
     const firstLineInvId = Object.values(lineInvMap)[0] ?? expandedInv;
     save.mutate({
       baseInvoiceId: manualMode ? undefined : firstLineInvId,
@@ -132,7 +132,21 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
     });
   }
 
+  function submit() {
+    if (!branchId) { setError("Select a branch"); return; }
+    if (selectedLines.length === 0 && !manualMode) { setError("Select at least one item to credit, or switch to manual mode"); return; }
+    if ((selectedLines.length === 0 || manualMode) && !notes.trim()) { setError("A reason/comment is required when no base document is linked"); return; }
+    setConfirmOpen(true);
+  }
+
   return (
+    <>
+    <ConfirmPostedDialog
+      open={confirmOpen}
+      action="reverse a posted invoice — this will create a credit memo"
+      onConfirm={() => { setConfirmOpen(false); doSave(); }}
+      onCancel={() => setConfirmOpen(false)}
+    />
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 overflow-y-auto py-6">
       <div className="bg-white rounded-xl shadow-2xl w-full max-w-4xl mx-4">
         {/* Header */}
@@ -316,32 +330,15 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
         </div>
       </div>
     </div>
+    </>
   );
 }
 
 // ─── Detail Dialog ────────────────────────────────────────────────────────────
 
 function MemoDetailDialog({ memo, onClose }: { memo: ARMemo; onClose: () => void }) {
-  function handlePrint() {
-    const w = window.open("", "_blank", "width=800,height=600");
-    if (!w) return;
-    const html = `<!DOCTYPE html><html><head><title>${memo.invoiceNo}</title>
-<style>body{font-family:sans-serif;padding:24px;font-size:13px}h1{font-size:18px;margin:0}
-table{width:100%;border-collapse:collapse;margin:12px 0}th,td{border-bottom:1px solid #eee;padding:6px 8px;text-align:left}
-th{background:#f5f5f5;font-size:11px;text-transform:uppercase}.right{text-align:right}
-.total{font-weight:bold;font-size:15px;margin-top:8px;text-align:right;color:#dc2626}</style></head><body>
-<h1>CREDIT MEMO</h1><h2>${memo.invoiceNo}</h2>
-<div>Date: ${new Date(memo.date).toLocaleDateString("en-KE")}</div>
-<div>Customer: ${memo.customer?.name ?? "Walk-in"}</div>
-<div>Branch: ${memo.branch?.name ?? ""}</div>
-${memo.baseInvoice ? `<div>Base Invoice: ${memo.baseInvoice.invoiceNo}</div>` : ""}
-${memo.notes ? `<div>Notes: ${memo.notes}</div>` : ""}
-<table><thead><tr><th>Item</th><th>Code</th><th>UoM</th><th class="right">Qty</th><th class="right">Unit Price</th><th class="right">Total</th></tr></thead>
-<tbody>${(memo.items ?? []).map(it => `<tr><td>${it.item?.name ?? ""}</td><td>${it.item?.code ?? ""}</td><td>${it.item?.uom?.code ?? ""}</td><td class="right">${it.quantity}</td><td class="right">KSh ${fmt(it.unitPrice)}</td><td class="right">KSh ${fmt(it.lineTotal)}</td></tr>`).join("")}</tbody></table>
-<p class="total">Total Credit: KSh ${fmt(Math.abs(memo.total))}</p>
-</body></html>`;
-    w.document.write(html); w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
-  }
+  const ps = usePrintSettings();
+  function handlePrint() { printARCreditMemoA4(memo, ps); }
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 overflow-y-auto py-6">

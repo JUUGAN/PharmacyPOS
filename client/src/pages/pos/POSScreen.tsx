@@ -10,6 +10,8 @@ import api from "@/lib/api";
 import type { Item, BusinessPartner, Invoice } from "@/lib/api";
 import { fmt, fmtDate } from "@/lib/utils";
 import { Link } from "react-router-dom";
+import { printSalesInvoiceThermal, printSalesInvoiceA4 } from "@/lib/printTemplates";
+import { usePrintSettings } from "@/hooks/usePrintSettings";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -71,7 +73,7 @@ function CategoryTiles({ activeId, onSelect }: { activeId: string; onSelect: (id
         onClick={() => onSelect("")}
         className={`${chipBase} ${!activeId ? chipActive : chipIdle}`}
       >
-        {totalCount > 0 ? `All (${totalCount})` : "All"}
+        All ({totalCount})
       </button>
       {cats.map((c: any) => {
         const count = c._count?.items ?? 0;
@@ -82,7 +84,7 @@ function CategoryTiles({ activeId, onSelect }: { activeId: string; onSelect: (id
             onClick={() => onSelect(active ? "" : c.id)}
             className={`${chipBase} ${active ? chipActive : chipIdle}`}
           >
-            {count > 0 ? `${c.name} (${count})` : c.name}
+            {c.name} ({count})
           </button>
         );
       })}
@@ -105,6 +107,7 @@ function ItemSearch({ onSelect, categoryId }: { onSelect: (item: Item) => void; 
   });
 
   useEffect(() => { if (enabled) setOpen(true); }, [enabled]);
+  useEffect(() => { if (categoryId) setOpen(true); }, [categoryId]);
 
   return (
     <div className="relative">
@@ -188,12 +191,13 @@ function ReceiptPrint({ invoice, settings }: { invoice: Invoice; settings: Recor
       <div className="border-t border-dashed mt-2 pt-2 space-y-1">
         {lines.map((l, i) => (
           <div key={i}>
-            <p className="font-semibold">{l.item?.name ?? l.itemId}</p>
+            <p className="font-semibold">{l.item?.name ?? (l as any).itemName ?? l.itemId}</p>
             <div className="flex justify-between">
               <span>{l.quantity} × KES {fmt(l.unitPrice)}</span>
               <span>KES {fmt(l.lineTotal)}</span>
             </div>
             {l.discount > 0 && <div className="flex justify-between text-muted-foreground"><span>  Disc {l.discount}%</span><span>-KES {fmt(l.quantity * l.unitPrice * l.discount / 100)}</span></div>}
+            {(l as any).batchNo && <p className="text-muted-foreground">  Batch: {(l as any).batchNo}</p>}
           </div>
         ))}
       </div>
@@ -463,6 +467,16 @@ export default function POSScreen() {
     staleTime: 10 * 60 * 1000,
   });
 
+  const ps = usePrintSettings();
+
+  // Fetch full invoice (with item details + batch) after a sale is posted
+  const { data: fullReceiptInvoice } = useQuery<Invoice>({
+    queryKey: ["pos-receipt-invoice", receiptInvoice?.id],
+    queryFn: () => api.get(`/sales/${receiptInvoice!.id}`).then(r => r.data),
+    enabled: !!receiptInvoice?.id,
+    staleTime: Infinity,
+  });
+
   const needsPrescription = cart.some(c => c.requirePrescription);
 
   // Customer markup
@@ -634,9 +648,10 @@ export default function POSScreen() {
             <span className="font-semibold">Sale Complete</span>
             <Badge variant="outline" className="border-white/40 text-white">{receiptInvoice.invoiceNo}</Badge>
           </div>
-          <ReceiptPrint invoice={receiptInvoice} settings={settings} />
+          <ReceiptPrint invoice={fullReceiptInvoice ?? receiptInvoice} settings={settings} />
           <div className="p-4 border-t flex gap-3 justify-center flex-wrap">
-            <Button variant="outline" onClick={() => window.print()}><Printer className="h-4 w-4" />Print</Button>
+            <Button variant="outline" onClick={() => printSalesInvoiceThermal(fullReceiptInvoice ?? receiptInvoice, ps)}><Printer className="h-4 w-4" />Print</Button>
+            <Button variant="outline" onClick={() => printSalesInvoiceA4(fullReceiptInvoice ?? receiptInvoice, ps)}><Printer className="h-4 w-4" />A4</Button>
             <Button variant="outline" className="text-red-600 border-red-200 hover:bg-red-50" onClick={() => setVoidOpen(true)}>
               <X className="h-4 w-4" />Void Sale
             </Button>
@@ -727,12 +742,12 @@ export default function POSScreen() {
                 <div
                   key={item.itemId + idx}
                   ref={el => { cartItemRefs.current[idx] = el; }}
-                  className={`bg-white rounded-xl border-2 p-3 flex flex-col gap-2 transition-all duration-300 ${errs ? "border-red-400 bg-red-50/30" : isHighlighted ? "border-primary bg-primary/5 shadow-md scale-[1.01]" : "border-transparent border"}`}
+                  className={`bg-white rounded-xl border-2 p-3 flex flex-col gap-2 transition-all duration-300 ${errs ? "border-red-400 bg-red-50/30" : isHighlighted ? "border-amber-400 bg-amber-50 shadow-md scale-[1.01]" : "border-transparent border"}`}
                 >
                   {/* Already-in-cart highlight banner */}
                   {isHighlighted && (
-                    <div className="flex items-center gap-1.5 bg-primary/10 border border-primary/30 rounded-lg px-2.5 py-1.5">
-                      <span className="text-xs font-semibold text-primary">Already in cart — adjust quantity below</span>
+                    <div className="flex items-center gap-1.5 bg-amber-100 border border-amber-300 rounded-lg px-2.5 py-1.5">
+                      <span className="text-xs font-semibold text-amber-700">Already in cart — adjust quantity below</span>
                     </div>
                   )}
                   {/* Error banner for this item */}

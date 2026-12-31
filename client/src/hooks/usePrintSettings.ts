@@ -13,12 +13,17 @@ export function usePrintSettings(): PrintSettings {
 
   return {
     pharmacyName: get("pharmacy_name") || "MediFlow Pharmacy",
+    tagline: get("tagline") || "",
     address: get("address") || "",
     phone: get("phone") || "",
     email: get("email") || "",
+    website: get("website") || "",
     county: get("county") || "",
     vatRate: parseFloat(get("vat_rate") || "16"),
     logo: get("logo") || "",
     currency: get("currency") || "KES",
+    kraPin: get("kra_pin") || "",
+    paybillNo: get("paybill_no") || "",
+    tillNo: get("till_no") || "",
   };
 }

@@ -630,6 +630,7 @@ export default function Invoices() {
   const [dateFrom, setDateFrom] = useState(() => { const d = new Date(); d.setDate(1); return d.toISOString().slice(0, 10); });
   const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [viewInv, setViewInv] = useState<Invoice | undefined>();
+  const [payInv, setPayInv] = useState<Invoice | undefined>();
   const [showEditor, setShowEditor] = useState(false);
   const [autoOpened, setAutoOpened] = useState(false);
 
@@ -748,8 +749,13 @@ export default function Invoices() {
                   <td className={`px-4 py-3 text-right font-medium ${inv.balance > 0 ? "text-red-600" : "text-gray-400"}`}>{fmt(inv.balance)}</td>
                   <td className="px-4 py-3"><Chip label={inv.status} colors={STATUS_COLORS} /></td>
                   <td className="px-4 py-3"><Chip label={inv.paymentStatus} colors={PAY_COLORS} /></td>
-                  <td className="px-4 py-3">
+                  <td className="px-4 py-3 flex items-center gap-2">
                     <button title="View" onClick={() => setViewInv(inv)} className="text-gray-400 hover:text-teal-600"><Eye size={15} /></button>
+                    {inv.status === "POSTED" && inv.balance > 0.001 && (
+                      <button title="Record Payment" onClick={() => setPayInv(inv)} className="text-teal-500 hover:text-teal-700">
+                        <DollarSign size={15} />
+                      </button>
+                    )}
                   </td>
                 </tr>
               );
@@ -759,6 +765,7 @@ export default function Invoices() {
       </div>
 
       {viewInv && <InvoiceDetailDialog inv={viewInv} onClose={() => setViewInv(undefined)} onRefresh={() => { refetch(); qc.invalidateQueries({ queryKey: ["invoices"] }); }} />}
+      {payInv && <RecordPaymentDialog inv={payInv} onClose={() => setPayInv(undefined)} onSuccess={() => { setPayInv(undefined); refetch(); qc.invalidateQueries({ queryKey: ["invoices"] }); }} />}
     </div>
   );
 }

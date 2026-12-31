@@ -5,13 +5,18 @@
 
 export interface PrintSettings {
   pharmacyName: string;
+  tagline?: string;
   address: string;
   phone: string;
   email: string;
+  website?: string;
   county: string;
   vatRate: number;
   logo: string;
   currency: string;
+  kraPin?: string;
+  paybillNo?: string;
+  tillNo?: string;
 }
 
 function openPrintWindow(html: string): void {
@@ -68,28 +73,44 @@ body{font-family:'Courier New',Courier,monospace;color:#000;background:#fff;font
   .no-print{display:none!important;}
 }`;
 
-// ─── Company Header (A4) ───────────────────────────────────────────────────────
+// ─── Company Header (A4) — Rangechem style ────────────────────────────────────
 function companyHeader(ps: PrintSettings, docTitle: string, docNo: string, docDate: string, extra: string): string {
-  const logoHtml = ps.logo
-    ? `<img src="${ps.logo}" alt="Logo" style="max-height:64px;max-width:150px;object-fit:contain;" />`
-    : `<div style="width:60px;height:60px;background:#1E3A5F;border-radius:10px;display:flex;align-items:center;justify-content:center;color:white;font-size:22px;font-weight:800;">${(ps.pharmacyName || "MP").slice(0, 2).toUpperCase()}</div>`;
+  const logoRow = ps.logo
+    ? `<img src="${ps.logo}" alt="Logo" style="max-height:60px;max-width:140px;object-fit:contain;display:block;margin:0 auto 4px;" />`
+    : "";
+  const contacts: string[] = [];
+  if (ps.phone) contacts.push(`Tel: ${ps.phone}`);
+  if (ps.email) contacts.push(`Email: ${ps.email}`);
+  if (ps.website) contacts.push(`Website: ${ps.website}`);
+
+  const pinCell = ps.kraPin
+    ? `<td style="width:30%;padding:5px 10px;border-right:1px solid #000;font-size:11px;vertical-align:middle;">PIN No. : <strong>${ps.kraPin}</strong></td>`
+    : `<td style="width:30%;padding:5px 10px;border-right:1px solid #000;font-size:11px;vertical-align:middle;"></td>`;
+
+  let payCell = "";
+  if (ps.paybillNo) payCell += `PAY BILL - ${ps.paybillNo}`;
+  if (ps.tillNo) payCell += (payCell ? "  " : "") + `TILL NO - ${ps.tillNo}`;
 
   return `
-  <div style="display:flex;justify-content:space-between;align-items:flex-start;padding-bottom:16px;border-bottom:3px solid #0CB5A5;margin-bottom:20px;">
-    <div style="display:flex;align-items:center;gap:14px;">
-      ${logoHtml}
-      <div>
-        <div style="font-size:19px;font-weight:800;color:#1E3A5F;">${ps.pharmacyName || "MediFlow Pharmacy"}</div>
-        ${ps.address ? `<div style="font-size:11px;color:#64748b;margin-top:2px;">${ps.address}${ps.county ? `, ${ps.county}` : ""}</div>` : ""}
-        <div style="font-size:11px;color:#64748b;">${[ps.phone, ps.email].filter(Boolean).join("  ·  ")}</div>
-      </div>
-    </div>
-    <div style="text-align:right;">
-      <div style="font-size:24px;font-weight:800;color:#1E3A5F;letter-spacing:-0.5px;">${docTitle}</div>
-      <div style="font-size:15px;font-weight:700;color:#0CB5A5;margin-top:4px;">${docNo}</div>
-      <div style="font-size:11px;color:#64748b;line-height:2;margin-top:3px;">${docDate}${extra}</div>
-    </div>
-  </div>`;
+  <div style="text-align:center;margin-bottom:0;border:1px solid #000;border-bottom:none;padding:10px 10px 6px;">
+    ${logoRow}
+    <div style="font-size:20px;font-weight:900;letter-spacing:0.5px;color:#000;">${ps.pharmacyName.toUpperCase()}</div>
+    ${ps.tagline ? `<div style="font-size:11px;font-style:italic;color:#333;margin-top:1px;">${ps.tagline}</div>` : ""}
+    ${ps.address ? `<div style="font-size:12px;font-weight:700;margin-top:4px;">${ps.address}${ps.county ? `, ${ps.county}` : ""}</div>` : ""}
+    ${contacts.length ? `<div style="font-size:10.5px;color:#333;margin-top:3px;">${contacts.join("  &nbsp;|&nbsp;  ")}</div>` : ""}
+  </div>
+  <table style="width:100%;border-collapse:collapse;border:1px solid #000;margin-bottom:16px;">
+    <tr>
+      ${pinCell}
+      <td style="width:40%;padding:5px 10px;border-right:1px solid #000;text-align:center;font-size:14px;font-weight:900;vertical-align:middle;letter-spacing:0.5px;">${docTitle.toUpperCase()}</td>
+      <td style="width:30%;padding:5px 10px;text-align:right;font-size:11px;vertical-align:middle;white-space:nowrap;">
+        ${payCell ? `<div style="font-weight:700;">${payCell}</div>` : ""}
+        <div style="margin-top:2px;">${docDate}</div>
+        <div style="font-weight:700;color:#1E3A5F;font-size:12px;">${docNo}</div>
+        ${extra}
+      </td>
+    </tr>
+  </table>`;
 }
 
 // ─── Status Badge HTML ─────────────────────────────────────────────────────────
@@ -109,21 +130,25 @@ function statusBadge(status: string): string {
   return `<span style="${style}padding:2px 10px;border-radius:999px;font-size:11px;font-weight:600;">${status}</span>`;
 }
 
-// ─── Info Grid (A4) ────────────────────────────────────────────────────────────
+// ─── Info Grid (A4) — Rangechem style ─────────────────────────────────────────
 function infoGrid(left: string[][], right: string[][]): string {
-  const col = (rows: string[][]) => rows.map(([k, v]) => v
-    ? `<div style="font-size:12px;color:#374151;padding:2px 0;"><span style="color:#64748b;">${k}: </span><span style="font-weight:500;">${v}</span></div>`
+  const leftHtml = left.map(([k, v]) =>
+    `<div style="font-size:12px;color:#1a1a2e;padding:2px 0;"><strong>${k}</strong>${v ? `<br/><span style="margin-left:4px;">${v}</span>` : ""}</div>`
+  ).join("");
+  const rightHtml = right.map(([k, v]) => v
+    ? `<div style="display:flex;justify-content:space-between;font-size:12px;padding:2px 0;border-bottom:1px dotted #e2e8f0;">
+        <span style="color:#555;min-width:110px;">${k}</span>
+        <span style="font-weight:600;text-align:right;">${v}</span>
+       </div>`
     : ""
   ).join("");
   return `
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px;">
-    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px 16px;">
-      <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#64748b;margin-bottom:8px;">BILL TO / DETAILS</div>
-      ${col(left)}
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:0;margin-bottom:16px;border:1px solid #000;">
+    <div style="padding:10px 14px;border-right:1px solid #000;">
+      ${leftHtml}
     </div>
-    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px 16px;">
-      <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#64748b;margin-bottom:8px;">DOCUMENT INFO</div>
-      ${col(right)}
+    <div style="padding:10px 14px;">
+      ${rightHtml}
     </div>
   </div>`;
 }
@@ -172,26 +197,27 @@ export function printSalesInvoiceA4(invoice: any, ps: PrintSettings): void {
 
   const itemRows = (invoice.items ?? []).map((it: any, i: number) => `
     <tr>
-      <td style="padding:9px 10px;text-align:center;color:#94a3b8;font-size:11px;">${i + 1}</td>
-      <td style="padding:9px 10px;">
-        <div style="font-weight:500;color:#1a1a2e;">${it.item?.name ?? ""}</div>
-        ${it.item?.genericName ? `<div style="font-size:10px;color:#94a3b8;">${it.item.genericName}</div>` : ""}
+      <td style="padding:7px 8px;text-align:center;font-size:11px;border:1px solid #e2e8f0;">${i + 1}</td>
+      <td style="padding:7px 8px;border:1px solid #e2e8f0;">
+        <div style="font-weight:500;">${it.item?.name ?? ""}</div>
+        ${it.item?.genericName ? `<div style="font-size:10px;color:#64748b;">${it.item.genericName}</div>` : ""}
       </td>
-      <td style="padding:9px 10px;font-family:monospace;font-size:11px;color:#0CB5A5;">${it.item?.code ?? ""}</td>
-      <td style="padding:9px 10px;text-align:center;color:#64748b;">${it.item?.uom?.code ?? ""}</td>
-      <td style="padding:9px 10px;text-align:right;">${it.quantity}</td>
-      <td style="padding:9px 10px;text-align:right;">${fmtK(it.unitPrice)}</td>
-      <td style="padding:9px 10px;text-align:right;color:${(it.discount ?? 0) > 0 ? "#f59e0b" : "#94a3b8"};">${(it.discount ?? 0) > 0 ? `${it.discount}%` : "—"}</td>
-      <td style="padding:9px 10px;text-align:right;font-weight:600;">${fmtK(it.lineTotal ?? it.quantity * it.unitPrice)}</td>
+      <td style="padding:7px 8px;text-align:center;font-size:11px;border:1px solid #e2e8f0;">${it.item?.uom?.code ?? ""}</td>
+      <td style="padding:7px 8px;text-align:right;border:1px solid #e2e8f0;">${it.quantity}</td>
+      <td style="padding:7px 8px;text-align:right;border:1px solid #e2e8f0;">${fmtK(it.unitPrice)}</td>
+      <td style="padding:7px 8px;text-align:right;border:1px solid #e2e8f0;">${(it.discount ?? 0) > 0 ? `${it.discount}%` : "0.00"}</td>
+      <td style="padding:7px 8px;text-align:right;font-weight:600;border:1px solid #e2e8f0;">${fmtK(it.lineTotal ?? it.quantity * it.unitPrice)}</td>
+      <td style="padding:7px 8px;font-family:monospace;font-size:11px;border:1px solid #e2e8f0;">${it.batchNo ?? "—"}</td>
+      <td style="padding:7px 8px;text-align:right;font-size:11px;border:1px solid #e2e8f0;">${it.batchQty != null ? `${it.batchQty} pcs` : "—"}</td>
     </tr>
   `).join("");
 
   const paymentsHtml = (invoice.payments ?? []).length ? `
-    <div style="margin-top:14px;padding:12px 16px;background:#f0fdf4;border-radius:8px;border:1px solid #bbf7d0;">
-      <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#065f46;margin-bottom:8px;">Payment History</div>
+    <div style="margin-top:14px;padding:12px 16px;background:#f0fdf4;border:1px solid #000;">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#065f46;margin-bottom:8px;">Payment History</div>
       ${(invoice.payments ?? []).map((p: any) => `
         <div style="display:flex;justify-content:space-between;font-size:12px;padding:2px 0;color:#374151;">
-          <span>${p.method}${p.mpesaRef ? " · " + p.mpesaRef : ""}${p.chequeNo ? " · Chq " + p.chequeNo : ""} — ${fmtDate(p.date)}</span>
+          <span>${p.method}${p.mpesaRef ? " · " + p.mpesaRef : ""}${p.chequeNo ? " · Chq " + p.chequeNo : ""} — ${fmtDate(p.date)}${p.collectedBy?.name ? ` (by ${p.collectedBy.name})` : ""}</span>
           <span style="font-weight:600;">${fmtK(p.amount)}</span>
         </div>`).join("")}
     </div>` : "";
@@ -222,26 +248,27 @@ export function printSalesInvoiceA4(invoice: any, ps: PrintSettings): void {
      ["Prescription", invoice.prescriptionNo ?? ""],
      ["Doctor", invoice.doctorName ?? ""]]
   )}
-  <table>
+  <table style="border-collapse:collapse;">
     <thead>
       <tr style="background:#1E3A5F;color:#fff;">
-        <th style="padding:10px;text-align:center;font-size:11px;width:34px;">#</th>
-        <th style="padding:10px;text-align:left;font-size:11px;">Description</th>
-        <th style="padding:10px;text-align:left;font-size:11px;">Code</th>
-        <th style="padding:10px;text-align:center;font-size:11px;">UoM</th>
-        <th style="padding:10px;text-align:right;font-size:11px;">Qty</th>
-        <th style="padding:10px;text-align:right;font-size:11px;">Unit Price</th>
-        <th style="padding:10px;text-align:right;font-size:11px;">Disc</th>
-        <th style="padding:10px;text-align:right;font-size:11px;">Amount</th>
+        <th style="padding:8px;text-align:center;font-size:11px;width:30px;border:1px solid #4a6fa5;">Sr. No.</th>
+        <th style="padding:8px;text-align:left;font-size:11px;border:1px solid #4a6fa5;">Description of Goods</th>
+        <th style="padding:8px;text-align:center;font-size:11px;border:1px solid #4a6fa5;">UOM</th>
+        <th style="padding:8px;text-align:right;font-size:11px;border:1px solid #4a6fa5;">Qty</th>
+        <th style="padding:8px;text-align:right;font-size:11px;border:1px solid #4a6fa5;">Price</th>
+        <th style="padding:8px;text-align:right;font-size:11px;border:1px solid #4a6fa5;">Disc %</th>
+        <th style="padding:8px;text-align:right;font-size:11px;border:1px solid #4a6fa5;">Amount</th>
+        <th style="padding:8px;text-align:left;font-size:11px;border:1px solid #4a6fa5;">Batch</th>
+        <th style="padding:8px;text-align:right;font-size:11px;border:1px solid #4a6fa5;">Batch Qty</th>
       </tr>
     </thead>
     <tbody style="background:#fff;">
-      ${itemRows || `<tr><td colspan="8" style="padding:18px;text-align:center;color:#94a3b8;">No items</td></tr>`}
+      ${itemRows || `<tr><td colspan="9" style="padding:18px;text-align:center;color:#94a3b8;">No items</td></tr>`}
     </tbody>
   </table>
   ${totalsBlock(totals)}
   ${paymentsHtml}
-  ${invoice.notes ? `<div style="margin-top:14px;padding:10px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;font-size:12px;color:#78350f;">📝 Notes: ${invoice.notes}</div>` : ""}
+  ${invoice.notes ? `<div style="margin-top:14px;padding:10px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;font-size:12px;color:#78350f;">Notes: ${invoice.notes}</div>` : ""}
   ${signaturesRow(["Authorized Signature", "Cashier / Served By", "Received By / Date"])}
   ${printFooter(ps, "Thank you for choosing " + (ps.pharmacyName || "our pharmacy") + ". Please keep this receipt for your records.")}
 </div>
@@ -266,9 +293,15 @@ export function printSalesInvoiceThermal(invoice: any, ps: PrintSettings): void 
 
   const itemRows = (invoice.items ?? []).map((it: any) => {
     const disc = it.discount > 0 ? ` (-${it.discount}%)` : "";
+    const batchQty = it.batchQty != null ? `${it.batchQty} pcs` : "";
+    const expiry = it.expiryDate ? fmtDate(it.expiryDate) : "";
+    const batchLine = it.batchNo
+      ? `<div class="sm" style="color:#555;padding-left:4px;">${it.batchNo}${batchQty ? "  " + batchQty : ""}${expiry ? "  " + expiry : ""}</div>`
+      : "";
     return `
-      <div>${it.item?.name ?? ""}${disc}</div>
-      <div class="row sm"><span>  ${it.quantity} ${it.item?.uom?.code ?? ""} × ${fmtN(it.unitPrice)}</span><span>${fmtN(it.lineTotal ?? it.quantity * it.unitPrice)}</span></div>`;
+      <div class="b">${it.item?.name ?? it.itemName ?? ""}${disc}</div>
+      <div class="row sm"><span>  ${it.quantity} × ${fmtN(it.unitPrice)}</span><span>${fmtN(it.lineTotal ?? it.quantity * it.unitPrice)}</span></div>
+      ${batchLine}`;
   }).join("");
 
   const payments = (invoice.payments ?? []);
@@ -278,39 +311,43 @@ export function printSalesInvoiceThermal(invoice: any, ps: PrintSettings): void 
 
   const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${invoice.invoiceNo}</title><style>${THERMAL_CSS}</style></head><body>
 <div class="receipt">
-  <div class="c">${logoHtml}
-    <div class="lg">${ps.pharmacyName || "MediFlow Pharmacy"}</div>
-    ${ps.address ? `<div class="sm">${ps.address}${ps.county ? `, ${ps.county}` : ""}</div>` : ""}
-    ${ps.phone ? `<div class="sm">Tel: ${ps.phone}</div>` : ""}
-    ${ps.email ? `<div class="sm">${ps.email}</div>` : ""}
-  </div>
-  <div class="sep"></div>
   <div class="c">
-    <div class="b">RECEIPT</div>
-    <div>${invoice.invoiceNo}</div>
-    <div class="sm">${fmtDateTime(invoice.date)}</div>
+    ${logoHtml}
+    <div class="lg" style="line-height:1.2;">${(ps.pharmacyName || "MediFlow Pharmacy").toUpperCase()}</div>
+    ${ps.tagline ? `<div class="sm" style="font-style:italic;margin-top:1px;">${ps.tagline}</div>` : ""}
+    ${ps.address ? `<div class="b" style="margin-top:3px;">${ps.address}${ps.county ? `, ${ps.county}` : ""}</div>` : ""}
+    ${ps.phone ? `<div>${ps.phone}</div>` : ""}
+    ${ps.email ? `<div class="sm">${ps.email}</div>` : ""}
+    ${ps.website ? `<div class="sm">${ps.website}</div>` : ""}
+    ${ps.kraPin ? `<div class="b">${ps.kraPin}</div>` : ""}
   </div>
+  <div class="sep2"></div>
+  <div class="c b" style="font-size:13px;letter-spacing:0.3px;">CASH INVOICE</div>
   <div class="sep"></div>
-  <div class="sm">Customer: ${invoice.customer?.name ?? "Walk-in"}</div>
-  ${invoice.prescriptionNo ? `<div class="sm">Rx: ${invoice.prescriptionNo}</div>` : ""}
+  <div class="row sm"><span>CINV NO</span><span class="b">${invoice.invoiceNo}</span></div>
+  <div class="row sm"><span>CUS NAME</span><span>${invoice.customer?.name ?? "WALK-IN CUSTOMER"}</span></div>
+  <div class="row sm"><span>DATE</span><span>${fmtDateTime(invoice.date)}</span></div>
+  ${invoice.prescriptionNo ? `<div class="row sm"><span>RX NO</span><span>${invoice.prescriptionNo}</span></div>` : ""}
+  ${invoice.customer?.kraPin ? `<div class="row sm"><span>CUS PIN</span><span>${invoice.customer.kraPin}</span></div>` : ""}
   <div class="sep"></div>
+  <div class="row sm b" style="border-bottom:1px solid #000;padding-bottom:2px;"><span>QTY</span><span style="margin-right:auto;padding-left:4px;">ITEM</span><span>PRICE</span><span style="padding-left:8px;">TOTAL</span></div>
   ${itemRows}
   <div class="sep"></div>
-  ${((invoice.subTotal ?? 0) > 0 && (invoice.subTotal ?? 0) !== (invoice.total ?? 0)) ? `<div class="row"><span>Subtotal</span><span>${fmtN(invoice.subTotal)}</span></div>` : ""}
-  ${(invoice.taxAmount ?? 0) > 0 ? `<div class="row sm"><span>VAT (${ps.vatRate}%)</span><span>${fmtN(invoice.taxAmount)}</span></div>` : ""}
-  ${(invoice.discount ?? 0) > 0 ? `<div class="row sm"><span>Discount</span><span>-${fmtN(invoice.discount)}</span></div>` : ""}
-  ${(invoice.invoiceDiscount ?? 0) > 0 ? `<div class="row sm"><span>Invoice Disc.</span><span>-${fmtN(invoice.invoiceDiscount)}</span></div>` : ""}
+  ${((invoice.subTotal ?? 0) > 0 && (invoice.subTotal ?? 0) !== (invoice.total ?? 0)) ? `<div class="row"><span>Total Excl</span><span>${fmtN(invoice.subTotal)}</span></div>` : ""}
+  ${(invoice.taxAmount ?? 0) > 0 ? `<div class="row"><span>VAT (${ps.vatRate}%)</span><span>${fmtN(invoice.taxAmount)}</span></div>` : `<div class="row"><span>VAT</span><span>0.00</span></div>`}
+  ${(invoice.discount ?? 0) > 0 ? `<div class="row"><span>Disc</span><span>${fmtN(invoice.discount)}</span></div>` : `<div class="row"><span>Disc</span><span>0.00</span></div>`}
   <div class="sep2"></div>
-  <div class="row b" style="font-size:14px;"><span>TOTAL</span><span>${cur} ${fmtN(invoice.total ?? 0)}</span></div>
+  <div class="row b" style="font-size:14px;"><span>Gross Total</span><span>${fmtN(invoice.total ?? 0)}</span></div>
   <div class="sep2"></div>
   ${payments.map((p: any) => `<div class="row"><span>${p.method}${p.mpesaRef ? " " + p.mpesaRef : ""}</span><span>${fmtN(p.amount)}</span></div>`).join("")}
   ${change > 0 ? `<div class="row b"><span>CHANGE</span><span>${fmtN(change)}</span></div>` : ""}
+  ${ps.tillNo ? `<div class="sep"></div><div class="c b">Till No: ${ps.tillNo}</div>` : ""}
+  ${ps.paybillNo ? `<div class="c sm">Pay Bill: ${ps.paybillNo}</div>` : ""}
   <div class="sep"></div>
   <div class="c sm">
     <div>Thank you for your business!</div>
-    <div>Please come again.</div>
-    <div style="margin-top:5px;">This is your official receipt.</div>
-    <div>${new Date().toLocaleDateString("en-KE")}</div>
+    <div>GOODS ONCE SOLD ARE NOT RETURNABLE/REFUNDABLE</div>
+    <div style="margin-top:5px;">Print Date &nbsp; ${new Date().toLocaleDateString("en-KE")}</div>
   </div>
 </div>
 <div class="no-print">
@@ -442,6 +479,131 @@ export function printSupplierInvoiceA4(si: any, ps: PrintSettings): void {
   ${totalsBlock(totals)}
   ${si.notes ? `<div style="margin-top:14px;padding:10px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;font-size:12px;color:#78350f;">📝 Notes: ${si.notes}</div>` : ""}
   ${signaturesRow(["Received By", "Verified By", "Accounts Approved"])}
+  ${printFooter(ps)}
+</div>
+<div class="no-print">
+  <button class="btn-print" onclick="window.print()">🖨 Print</button>
+  <button class="btn-close" onclick="window.close()">Close</button>
+</div>
+</body></html>`;
+  openPrintWindow(html);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AR CREDIT MEMO — A4
+// ─────────────────────────────────────────────────────────────────────────────
+export function printARCreditMemoA4(memo: any, ps: PrintSettings): void {
+  const cur = ps.currency || "KES";
+  const fmtK = (n: number) => fmt(n, cur);
+
+  const itemRows = (memo.items ?? []).map((it: any, i: number) => `
+    <tr>
+      <td style="padding:9px 10px;text-align:center;color:#94a3b8;font-size:11px;">${i + 1}</td>
+      <td style="padding:9px 10px;font-weight:500;">${it.item?.name ?? ""}</td>
+      <td style="padding:9px 10px;font-family:monospace;font-size:11px;color:#0CB5A5;">${it.item?.code ?? ""}</td>
+      <td style="padding:9px 10px;text-align:center;color:#64748b;">${it.item?.uom?.code ?? ""}</td>
+      <td style="padding:9px 10px;text-align:right;">${it.quantity}</td>
+      <td style="padding:9px 10px;text-align:right;">${fmtK(it.unitPrice)}</td>
+      <td style="padding:9px 10px;text-align:right;font-weight:600;">${fmtK(it.lineTotal ?? it.quantity * it.unitPrice)}</td>
+      <td style="padding:9px 10px;font-family:monospace;font-size:11px;color:#64748b;">${it.batchNo ?? "—"}</td>
+      <td style="padding:9px 10px;font-size:11px;color:${it.expiryDate && new Date(it.expiryDate) < new Date() ? "#dc2626" : "#64748b"};">${it.expiryDate ? fmtDate(it.expiryDate) : "—"}</td>
+    </tr>
+  `).join("");
+
+  const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${memo.invoiceNo}</title><style>${A4_CSS}</style></head><body>
+<div class="page">
+  ${companyHeader(ps, "CREDIT NOTE", memo.invoiceNo,
+    `Date: ${fmtDate(memo.date)}`,
+    `<br/>${statusBadge("CREDIT")}`
+  )}
+  ${infoGrid(
+    [["Customer", memo.customer?.name ?? "Walk-in"],
+     ["Code", memo.customer?.code ?? ""],
+     ["Base Invoice", memo.baseInvoice?.invoiceNo ?? "Manual"]],
+    [["Branch", memo.branch?.name ?? ""],
+     ["Reason", memo.notes ?? ""]]
+  )}
+  <table>
+    <thead>
+      <tr style="background:#1E3A5F;color:#fff;">
+        <th style="padding:10px;text-align:center;font-size:11px;width:34px;">#</th>
+        <th style="padding:10px;text-align:left;font-size:11px;">Description</th>
+        <th style="padding:10px;text-align:left;font-size:11px;">Code</th>
+        <th style="padding:10px;text-align:center;font-size:11px;">UoM</th>
+        <th style="padding:10px;text-align:right;font-size:11px;">Qty</th>
+        <th style="padding:10px;text-align:right;font-size:11px;">Unit Price</th>
+        <th style="padding:10px;text-align:right;font-size:11px;">Amount</th>
+        <th style="padding:10px;text-align:left;font-size:11px;">Batch No</th>
+        <th style="padding:10px;text-align:left;font-size:11px;">Expiry</th>
+      </tr>
+    </thead>
+    <tbody style="background:#fff;">
+      ${itemRows || `<tr><td colspan="9" style="padding:18px;text-align:center;color:#94a3b8;">No items</td></tr>`}
+    </tbody>
+  </table>
+  ${totalsBlock([{ label: "TOTAL CREDIT", value: fmtK(Math.abs(memo.total ?? 0)), bold: true, color: "#dc2626" }])}
+  ${memo.notes ? `<div style="margin-top:14px;padding:10px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;font-size:12px;color:#78350f;">📝 Reason: ${memo.notes}</div>` : ""}
+  ${signaturesRow(["Authorized By", "Issued By", "Received By / Date"])}
+  ${printFooter(ps)}
+</div>
+<div class="no-print">
+  <button class="btn-print" onclick="window.print()">🖨 Print</button>
+  <button class="btn-close" onclick="window.close()">Close</button>
+</div>
+</body></html>`;
+  openPrintWindow(html);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AP CREDIT MEMO — A4
+// ─────────────────────────────────────────────────────────────────────────────
+export function printAPCreditMemoA4(memo: any, ps: PrintSettings): void {
+  const cur = ps.currency || "KES";
+  const fmtK = (n: number) => fmt(n, cur);
+
+  const itemRows = (memo.items ?? []).map((it: any, i: number) => `
+    <tr>
+      <td style="padding:9px 10px;text-align:center;color:#94a3b8;font-size:11px;">${i + 1}</td>
+      <td style="padding:9px 10px;font-weight:500;">${it.item?.name ?? ""}</td>
+      <td style="padding:9px 10px;font-family:monospace;font-size:11px;color:#0CB5A5;">${it.item?.code ?? ""}</td>
+      <td style="padding:9px 10px;text-align:right;">${it.quantity}</td>
+      <td style="padding:9px 10px;text-align:right;">${fmtK(it.unitCost ?? it.amount / it.quantity)}</td>
+      <td style="padding:9px 10px;text-align:right;font-weight:600;">${fmtK(Math.abs(it.amount ?? it.quantity * it.unitCost))}</td>
+      <td style="padding:9px 10px;font-family:monospace;font-size:11px;color:#64748b;">${it.batchNo ?? "—"}</td>
+      <td style="padding:9px 10px;font-size:11px;color:${it.expiryDate && new Date(it.expiryDate) < new Date() ? "#dc2626" : "#64748b"};">${it.expiryDate ? fmtDate(it.expiryDate) : "—"}</td>
+    </tr>
+  `).join("");
+
+  const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${memo.invoiceNo}</title><style>${A4_CSS}</style></head><body>
+<div class="page">
+  ${companyHeader(ps, "A/P CREDIT NOTE", memo.invoiceNo,
+    `Date: ${fmtDate(memo.date)}`,
+    `<br/>${statusBadge("POSTED")}`
+  )}
+  ${infoGrid(
+    [["Supplier", memo.supplier?.name ?? ""],
+     ["Base Invoice", memo.baseSI?.invoiceNo ?? "Manual"]],
+    [["Branch", memo.branch?.name ?? ""],
+     ["Reason", memo.notes ?? ""]]
+  )}
+  <table>
+    <thead>
+      <tr style="background:#1E3A5F;color:#fff;">
+        <th style="padding:10px;text-align:center;font-size:11px;width:34px;">#</th>
+        <th style="padding:10px;text-align:left;font-size:11px;">Description</th>
+        <th style="padding:10px;text-align:left;font-size:11px;">Code</th>
+        <th style="padding:10px;text-align:right;font-size:11px;">Qty</th>
+        <th style="padding:10px;text-align:right;font-size:11px;">Unit Cost</th>
+        <th style="padding:10px;text-align:right;font-size:11px;">Amount</th>
+        <th style="padding:10px;text-align:left;font-size:11px;">Batch No</th>
+        <th style="padding:10px;text-align:left;font-size:11px;">Expiry</th>
+      </tr>
+    </thead>
+    <tbody>${itemRows || `<tr><td colspan="8" style="padding:18px;text-align:center;color:#94a3b8;">No items</td></tr>`}</tbody>
+  </table>
+  ${totalsBlock([{ label: "TOTAL CREDIT", value: fmtK(Math.abs(memo.total ?? 0)), bold: true, color: "#dc2626" }])}
+  ${memo.notes ? `<div style="margin-top:14px;padding:10px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;font-size:12px;color:#78350f;">📝 Reason: ${memo.notes}</div>` : ""}
+  ${signaturesRow(["Authorized By", "Received By", "Date"])}
   ${printFooter(ps)}
 </div>
 <div class="no-print">

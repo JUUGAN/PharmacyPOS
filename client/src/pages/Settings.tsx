@@ -211,15 +211,19 @@ export default function Settings() {
         <div className="space-y-4">
           <SettingsSection
             title="Pharmacy Information"
-            keys={["pharmacy_name", "kra_pin", "nhif_no", "phone", "address", "county", "email", "currency", "vat_rate"]}
+            keys={["pharmacy_name", "tagline", "kra_pin", "nhif_no", "phone", "email", "address", "county", "website", "paybill_no", "till_no", "currency", "vat_rate"]}
             fields={[
               { key: "pharmacy_name", label: "Pharmacy Name", placeholder: "My Pharmacy" },
+              { key: "tagline", label: "Tagline / Slogan", placeholder: "Pharmaceutical Importers, Wholesalers & Distributors..." },
               { key: "kra_pin", label: "KRA PIN", placeholder: "A123456789Z" },
               { key: "nhif_no", label: "NHIF Contract No." },
               { key: "phone", label: "Phone", placeholder: "+254..." },
               { key: "email", label: "Email", placeholder: "pharmacy@example.com" },
               { key: "address", label: "Address" },
               { key: "county", label: "County" },
+              { key: "website", label: "Website", placeholder: "www.example.co.ke" },
+              { key: "paybill_no", label: "M-Pesa Paybill No.", placeholder: "800750" },
+              { key: "till_no", label: "M-Pesa Till No.", placeholder: "4116834" },
               { key: "currency", label: "Currency Code", placeholder: "KES" },
               { key: "vat_rate", label: "VAT Rate (%)", placeholder: "16" },
             ]}

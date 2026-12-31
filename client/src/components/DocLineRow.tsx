@@ -86,11 +86,12 @@ export function ARLineRow({ lineNum, line, onUpdate, onRemove, markup = 0, flash
 
   return (
     <tr ref={rowRef} data-item-id={line.itemId}
-      className={`border-b border-gray-100 hover:bg-gray-50/60 group transition-colors ${flash ? "bg-amber-100" : ""}`}>
+      className={`border-b border-gray-100 hover:bg-gray-50/60 group transition-colors ${flash ? "bg-amber-50 border-l-4 border-l-amber-400" : ""}`}>
       <td className="px-2 py-2 text-xs text-gray-400 text-center select-none">{lineNum}</td>
       <td className="px-3 py-2 min-w-[180px]">
         <span className="font-mono text-xs text-teal-700 font-semibold tracking-tight">{line.itemCode}</span>
         <div className="text-sm text-gray-800 leading-tight">{line.itemName}</div>
+        {flash && <div className="text-xs font-semibold text-amber-600 mt-0.5">Already in document — adjust quantity</div>}
       </td>
       <td className="px-2 py-2 text-center whitespace-nowrap">
         <span className={`text-sm font-medium ${low ? "text-red-500" : "text-gray-600"}`}>{availableInUom}</span>
@@ -186,11 +187,12 @@ export function APLineRow({ lineNum, line, onUpdate, onRemove, showBatch = false
 
   return (
     <tr ref={rowRef} data-item-id={line.itemId}
-      className={`border-b border-gray-100 hover:bg-gray-50/60 group transition-colors ${flash ? "bg-amber-100" : ""}`}>
+      className={`border-b border-gray-100 hover:bg-gray-50/60 group transition-colors ${flash ? "bg-amber-50 border-l-4 border-l-amber-400" : ""}`}>
       <td className="px-2 py-2 text-xs text-gray-400 text-center select-none">{lineNum}</td>
       <td className="px-3 py-2 min-w-[180px]">
         <span className="font-mono text-xs text-teal-700 font-semibold tracking-tight">{line.itemCode}</span>
         <div className="text-sm text-gray-800 leading-tight">{line.itemName}</div>
+        {flash && <div className="text-xs font-semibold text-amber-600 mt-0.5">Already in document — adjust quantity</div>}
       </td>
       <td className="px-2 py-2 text-right">
         <input type="number" min="0.001" step="any" value={line.qty}

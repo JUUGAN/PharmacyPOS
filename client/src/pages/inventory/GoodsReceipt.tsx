@@ -103,6 +103,7 @@ export default function GoodsReceipt() {
   const [reference, setReference] = useState("");
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState<ReceiptLine[]>([emptyLine()]);
+  const [flashItemId, setFlashItemId] = useState<string | null>(null);
 
   const { data: viewDoc, isLoading: viewLoading } = useQuery({
     queryKey: ["goods-receipt-doc", openRef],
@@ -132,6 +133,12 @@ export default function GoodsReceipt() {
   }
 
   function handleItemSelect(i: number, item: SearchItem) {
+    const dupIdx = lines.findIndex((l, idx) => idx !== i && l.itemId === item.id);
+    if (dupIdx >= 0) {
+      setFlashItemId(item.id);
+      setTimeout(() => setFlashItemId(null), 1500);
+      return;
+    }
     const opts: { factor: number; label: string }[] = [{ factor: 1, label: item.uom?.name ?? "Pcs" }];
     if (item.uomGroup?.lines?.length) {
       item.uomGroup.lines.filter(l => l.uomId !== item.uom?.id)
@@ -251,7 +258,10 @@ export default function GoodsReceipt() {
 
           <div className="divide-y">
             {lines.map((line, i) => (
-              <div key={i} className="p-3 space-y-2">
+              <div key={i} className={`p-3 space-y-2 transition-colors ${line.itemId === flashItemId ? "bg-amber-50 border-l-4 border-l-amber-400" : ""}`}>
+                {line.itemId === flashItemId && (
+                  <div className="text-xs font-semibold text-amber-700 bg-amber-100 border border-amber-300 rounded px-2 py-1">Already in document — adjust quantity on that line</div>
+                )}
                 {/* Row 1: Item + UoM + Qty + Cost */}
                 <div className="grid grid-cols-12 gap-2 items-center">
                   <div className="col-span-4">

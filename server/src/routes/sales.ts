@@ -170,7 +170,7 @@ router.get("/:id", async (req, res) => {
       customer: true,
       branch: true,
       items: { include: { item: { include: { uom: true } }, uom: true } },
-      payments: true,
+      payments: { include: { collectedBy: { select: { id: true, name: true } } } },
       baseInvoice: { select: { id: true, invoiceNo: true, type: true } },
       creditMemos: { select: { id: true, invoiceNo: true, total: true, date: true, status: true } },
     },
@@ -263,6 +263,7 @@ router.post("/", async (req, res) => {
           insuranceId: p.insuranceId,
           claimNo: p.claimNo,
           memberNo: (p as any).memberNo,
+          collectedById: userId ?? null,
         })),
       });
       // Record each payment as a cashier entry in the current open shift
@@ -281,6 +282,7 @@ router.post("/", async (req, res) => {
                 amount: p.amount,
                 reference: p.mpesaRef || p.chequeNo || undefined,
                 description: `POS Sale ${invoiceNo}`,
+                createdById: userId ?? null,
               },
             });
           }

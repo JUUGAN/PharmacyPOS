@@ -19,6 +19,8 @@ interface CashierShift {
 interface CashierEntry {
   id: string; shiftId: string; type: string; method: string;
   amount: number; reference?: string; description?: string; createdAt: string;
+  isReversal?: boolean; isReversed?: boolean; reversalOf?: string;
+  createdBy?: { name: string };
 }
 
 interface Summary {
@@ -179,9 +181,9 @@ function CollectDialog({ invoice, onClose }: { invoice: OpenInvoice; onClose: ()
 
           <div className="flex justify-end gap-3 pt-1">
             <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50">Cancel</button>
-            <button type="submit" disabled={collect.isPending || totalEntered < invoice.balance * 0.999 || refErrors.length > 0}
+            <button type="submit" disabled={collect.isPending || totalEntered <= 0 || refErrors.length > 0}
               className="flex items-center gap-2 px-5 py-2 rounded-lg bg-teal-600 text-white text-sm font-medium hover:bg-teal-700 disabled:opacity-50">
-              {collect.isPending ? "Processing…" : <><ChevronRight size={14} /> Collect Payment</>}
+              {collect.isPending ? "Processing…" : <><ChevronRight size={14} /> {remaining > 0 ? "Collect Partial" : "Collect Payment"}</>}
             </button>
           </div>
         </form>
@@ -439,22 +441,35 @@ const TYPE_COLORS: Record<string, string> = {
 
 function EntryRow({ entry, shiftOpen }: { entry: CashierEntry; shiftOpen: boolean }) {
   const qc = useQueryClient();
-  const del = useMutation({
-    mutationFn: () => api.delete(`/cashier/entries/${entry.id}`),
+  const reverse = useMutation({
+    mutationFn: () => api.post(`/cashier/entries/${entry.id}/reverse`, {}),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["cashier-current"] }); qc.invalidateQueries({ queryKey: ["cashier-summary", entry.shiftId] }); },
   });
+  const isNeg = entry.amount < 0 || entry.isReversal;
   return (
-    <div className="flex items-center gap-3 py-2.5 px-4 border-b border-gray-50 hover:bg-gray-50">
-      <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${TYPE_COLORS[entry.type] ?? "bg-gray-100 text-gray-600"}`}>{entry.type.replace("_", " ")}</span>
+    <div className={`flex items-center gap-3 py-2.5 px-4 border-b border-gray-50 hover:bg-gray-50 ${entry.isReversed ? "opacity-50" : ""} ${entry.isReversal ? "bg-red-50" : ""}`}>
+      <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${TYPE_COLORS[entry.type] ?? "bg-gray-100 text-gray-600"}`}>
+        {entry.isReversal ? "REVERSAL" : entry.type.replace("_", " ")}
+      </span>
       <span className="text-xs text-gray-400 w-14">{entry.method}</span>
-      <span className="flex-1 text-sm text-gray-600 truncate">{entry.description || entry.reference || "—"}</span>
-      <span className={`font-semibold text-sm ${["PAYMENT_IN", "FLOAT"].includes(entry.type) ? "text-green-600" : "text-red-600"}`}>
-        {["PAYMENT_IN", "FLOAT"].includes(entry.type) ? "+" : "-"}KSh {entry.amount.toLocaleString("en-KE", { minimumFractionDigits: 2 })}
+      <div className="flex-1 min-w-0">
+        <span className="text-sm text-gray-600 truncate block">{entry.description || entry.reference || "—"}</span>
+        {entry.createdBy?.name && <span className="text-xs text-gray-400">by {entry.createdBy.name}</span>}
+      </div>
+      <span className={`font-semibold text-sm ${isNeg ? "text-red-600" : "text-green-600"}`}>
+        {isNeg ? "" : "+"}KSh {entry.amount.toLocaleString("en-KE", { minimumFractionDigits: 2 })}
       </span>
       <span className="text-xs text-gray-400">{new Date(entry.createdAt).toLocaleTimeString()}</span>
-      {shiftOpen && (
-        <button onClick={() => { if (confirm("Remove this entry?")) del.mutate(); }} className="text-gray-300 hover:text-red-500 ml-1"><Trash2 size={13} /></button>
+      {shiftOpen && !entry.isReversed && !entry.isReversal && (
+        <button
+          onClick={() => { if (confirm("Reverse this entry? A cancelling entry will be created.")) reverse.mutate(); }}
+          className="text-gray-300 hover:text-red-500 ml-1 text-xs font-medium"
+          title="Reverse entry"
+        >
+          Rev
+        </button>
       )}
+      {entry.isReversed && <span className="text-xs text-gray-400 ml-1">reversed</span>}
     </div>
   );
 }

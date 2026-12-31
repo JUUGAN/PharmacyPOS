@@ -37,6 +37,8 @@ model User {
   grnPosted        GoodsReceivedNote[] @relation("GRNPosted")
   supplierInvoicesCreated SupplierInvoice[] @relation("SICreated")
   supplierInvoicesPosted  SupplierInvoice[] @relation("SIPosted")
+  paymentsCollected        Payment[]         @relation("PaymentCollectedBy")
+  cashierEntriesCreated    CashierEntry[]    @relation("CashierEntryCreatedBy")
 }
 
 // ─── MASTERS ─────────────────────────────────────────────────────────────────
@@ -623,22 +625,24 @@ model InvoiceItem {
 
 // PaymentMethod: CASH | MPESA | INSURANCE | CREDIT | CHEQUE | CARD
 model Payment {
-  id          String           @id @default(cuid())
-  paymentNo   String           @unique
-  invoiceId   String?
-  invoice     Invoice?         @relation(fields: [invoiceId], references: [id])
-  customerId  String?
-  customer    BusinessPartner? @relation(fields: [customerId], references: [id])
-  method      String
-  amount      Float
-  mpesaRef    String?
-  chequeNo    String?
-  insuranceId String?
-  claimNo     String?
-  memberNo    String?
-  notes       String?
-  date        DateTime         @default(now())
-  createdAt   DateTime         @default(now())
+  id              String           @id @default(cuid())
+  paymentNo       String           @unique
+  invoiceId       String?
+  invoice         Invoice?         @relation(fields: [invoiceId], references: [id])
+  customerId      String?
+  customer        BusinessPartner? @relation(fields: [customerId], references: [id])
+  method          String
+  amount          Float
+  mpesaRef        String?
+  chequeNo        String?
+  insuranceId     String?
+  claimNo         String?
+  memberNo        String?
+  notes           String?
+  date            DateTime         @default(now())
+  createdAt       DateTime         @default(now())
+  collectedById   String?
+  collectedBy     User?            @relation("PaymentCollectedBy", fields: [collectedById], references: [id])
 }
 
 // ─── KRA ETR / TIMS ──────────────────────────────────────────────────────────
@@ -716,15 +720,20 @@ model CashierShift {
 }
 
 model CashierEntry {
-  id          String       @id @default(cuid())
-  shiftId     String
-  shift       CashierShift @relation(fields: [shiftId], references: [id])
-  type        String
-  method      String       @default("CASH")
-  amount      Float
-  reference   String?
-  description String?
-  createdAt   DateTime     @default(now())
+  id            String       @id @default(cuid())
+  shiftId       String
+  shift         CashierShift @relation(fields: [shiftId], references: [id])
+  type          String
+  method        String       @default("CASH")
+  amount        Float
+  reference     String?
+  description   String?
+  createdAt     DateTime     @default(now())
+  createdById   String?
+  createdBy     User?        @relation("CashierEntryCreatedBy", fields: [createdById], references: [id])
+  isReversal    Boolean      @default(false)
+  reversalOf    String?
+  isReversed    Boolean      @default(false)
 }
 
 // ─── MPESA TRANSACTIONS ───────────────────────────────────────────────────────
