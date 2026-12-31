@@ -190,6 +190,7 @@ const NAV: NavItem[] = [
       { label: "Business Partners", href: "/masters/business-partners" },
       { label: "Items / Drugs",     href: "/masters/items" },
       { label: "Chart of Accounts", href: "/masters/accounts" },
+      { label: "Banks & Accounts",  href: "/masters/banks" },
       { label: "Data Import",       href: "/admin/import" },
     ],
   },

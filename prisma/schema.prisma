@@ -303,21 +303,53 @@ model ItemSupplier {
   @@unique([itemId, businessPartnerId])
 }
 
+// ─── BANKS & COMPANY BANK ACCOUNTS ──────────────────────────────────────────
+
+model Bank {
+  id        String               @id @default(cuid())
+  name      String
+  shortCode String               @unique
+  swiftCode String?
+  isActive  Boolean              @default(true)
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+  accounts  CompanyBankAccount[]
+}
+
+model CompanyBankAccount {
+  id            String    @id @default(cuid())
+  bankId        String
+  bank          Bank      @relation(fields: [bankId], references: [id])
+  accountName   String
+  accountNumber String    @unique
+  branch        String?
+  currency      String    @default("KES")
+  glAccountId   String?
+  glAccount     Account?  @relation(fields: [glAccountId], references: [id])
+  isActive      Boolean   @default(true)
+  isDefault     Boolean   @default(false)
+  notes         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  payments      Payment[]
+}
+
 // ─── CHART OF ACCOUNTS ───────────────────────────────────────────────────────
 
 // AccountType: ASSET | LIABILITY | EQUITY | REVENUE | EXPENSE
 model Account {
-  id           String        @id @default(cuid())
-  code         String        @unique
-  name         String
-  type         String
-  parentId     String?
-  parent       Account?      @relation("AccountTree", fields: [parentId], references: [id])
-  children     Account[]     @relation("AccountTree")
-  isActive     Boolean       @default(true)
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
-  journalLines JournalLine[]
+  id                  String               @id @default(cuid())
+  code                String               @unique
+  name                String
+  type                String
+  parentId            String?
+  parent              Account?             @relation("AccountTree", fields: [parentId], references: [id])
+  children            Account[]            @relation("AccountTree")
+  isActive            Boolean              @default(true)
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  journalLines        JournalLine[]
+  companyBankAccounts CompanyBankAccount[]
 }
 
 model JournalEntry {
@@ -635,26 +667,29 @@ model InvoiceItem {
   expiryDate DateTime?
 }
 
-// PaymentMethod: CASH | MPESA | INSURANCE | CREDIT | CHEQUE | CARD
+// PaymentMethod: CASH | MPESA | INSURANCE | CREDIT | CHEQUE | CARD | BANK_TRANSFER
 model Payment {
-  id              String           @id @default(cuid())
-  paymentNo       String           @unique
+  id              String              @id @default(cuid())
+  paymentNo       String              @unique
   invoiceId       String?
-  invoice         Invoice?         @relation(fields: [invoiceId], references: [id])
+  invoice         Invoice?            @relation(fields: [invoiceId], references: [id])
   customerId      String?
-  customer        BusinessPartner? @relation(fields: [customerId], references: [id])
+  customer        BusinessPartner?    @relation(fields: [customerId], references: [id])
   method          String
   amount          Float
   mpesaRef        String?
   chequeNo        String?
+  bankAccountId   String?
+  bankAccount     CompanyBankAccount? @relation(fields: [bankAccountId], references: [id])
+  bankRef         String?
   insuranceId     String?
   claimNo         String?
   memberNo        String?
   notes           String?
-  date            DateTime         @default(now())
-  createdAt       DateTime         @default(now())
+  date            DateTime            @default(now())
+  createdAt       DateTime            @default(now())
   collectedById   String?
-  collectedBy     User?            @relation("PaymentCollectedBy", fields: [collectedById], references: [id])
+  collectedBy     User?               @relation("PaymentCollectedBy", fields: [collectedById], references: [id])
 }
 
 // ─── KRA ETR / TIMS ──────────────────────────────────────────────────────────

@@ -44,6 +44,7 @@ import ABCClassification from "@/pages/reports/ABCClassification";
 import PurchasePlanner from "@/pages/reports/PurchasePlanner";
 import ProfitLoss from "@/pages/reports/ProfitLoss";
 import BranchProfitability from "@/pages/reports/BranchProfitability";
+import Banks from "@/pages/masters/Banks";
 import Settings from "@/pages/Settings";
 import DataImport from "@/pages/admin/DataImport";
 
@@ -112,6 +113,7 @@ export default function App() {
                     <Route path="reports/purchase-planner" element={<PurchasePlanner />} />
                     <Route path="reports/pl" element={<ProfitLoss />} />
                     <Route path="reports/branch-profit" element={<BranchProfitability />} />
+                    <Route path="masters/banks" element={<Banks />} />
                     <Route path="settings" element={<Settings />} />
                     <Route path="admin/import" element={<DataImport />} />
                   </Routes>
