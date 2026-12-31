@@ -132,22 +132,32 @@ router.post("/invoices/:id/collect", async (req, res) => {
 
   const invoice = await prisma.invoice.findUniqueOrThrow({ where: { id: req.params.id } });
   const totalCollected = data.payments.reduce((s, p) => s + p.amount, 0);
-  const newPaid = invoice.paid + totalCollected;
-  const newBalance = invoice.total - newPaid;
-  const paymentStatus = newPaid >= invoice.total ? "PAID" : newPaid > 0 ? "PARTIAL" : "UNPAID";
 
-  // Find open shift for this invoice's branch to record entries
-  const openShift = await prisma.cashierShift.findFirst({
-    where: { status: "OPEN", branchId: invoice.branchId },
-    orderBy: { openedAt: "desc" },
-  });
+  // Reject overpayment — change must be handled by the cashier, not persisted as negative balance
+  if (totalCollected > invoice.balance + 0.001) {
+    res.status(400).json({
+      error: `Payment total (KES ${totalCollected.toFixed(2)}) exceeds outstanding balance (KES ${invoice.balance.toFixed(2)})`,
+    });
+    return;
+  }
+
+  const newPaid = invoice.paid + totalCollected;
+  const newBalance = Math.max(0, invoice.total - newPaid);
+  const paymentStatus = newPaid >= invoice.total - 0.001 ? "PAID" : newPaid > 0 ? "PARTIAL" : "UNPAID";
 
   const result = await prisma.$transaction(async tx => {
+    // Find the open shift inside the transaction to avoid TOCTOU race
+    const openShift = await tx.cashierShift.findFirst({
+      where: { status: "OPEN", branchId: invoice.branchId },
+      orderBy: { openedAt: "desc" },
+    });
+
     for (const p of data.payments) {
-      const payCount = await tx.payment.count();
+      // nextval is atomic — safe under concurrent requests
+      const [{ nextval: seq }] = await tx.$queryRaw<[{ nextval: bigint }]>`SELECT nextval('payment_no_seq')`;
       await tx.payment.create({
         data: {
-          paymentNo: `PAY-${String(payCount + 1).padStart(7, "0")}`,
+          paymentNo: `PAY-${String(Number(seq)).padStart(7, "0")}`,
           invoiceId: invoice.id,
           customerId: invoice.customerId,
           method: p.method,
@@ -156,7 +166,6 @@ router.post("/invoices/:id/collect", async (req, res) => {
           collectedById: userId ?? null,
         },
       });
-      // Record in cashier shift entries so it shows up in the cashier ledger
       if (openShift) {
         await tx.cashierEntry.create({
           data: {
@@ -179,45 +188,46 @@ router.post("/invoices/:id/collect", async (req, res) => {
   res.json(result);
 });
 
-// Summary for a shift (totals by type + POS payments)
+// Summary for a shift (totals by type, all from cashier entries — single source of truth)
 router.get("/shifts/:id/summary", async (req, res) => {
   const shift = await prisma.cashierShift.findUniqueOrThrow({ where: { id: req.params.id } });
-  const shiftStart = new Date(shift.openedAt);
-  const shiftEnd = shift.closedAt ? new Date(shift.closedAt) : new Date();
 
-  const [entries, posPayments] = await Promise.all([
-    prisma.cashierEntry.findMany({
-      where: { shiftId: req.params.id },
-      orderBy: { createdAt: "desc" },
-      include: { createdBy: { select: { id: true, name: true } } },
-    }),
-    prisma.payment.groupBy({
-      by: ["method"],
-      where: { date: { gte: shiftStart, lte: shiftEnd } },
-      _sum: { amount: true },
-    }),
-  ]);
+  // All entries for this shift are the single source of truth.
+  // POS sales already create PAYMENT_IN entries (in sales.ts and cashier collect),
+  // so we never also query the Payment table — that would double-count.
+  const entries = await prisma.cashierEntry.findMany({
+    where: { shiftId: req.params.id },
+    orderBy: { createdAt: "desc" },
+    include: { createdBy: { select: { id: true, name: true } } },
+  });
 
-  const manualPayIn  = entries.filter(e => e.type === "PAYMENT_IN").reduce((s, e) => s + e.amount, 0);
-  const payOut       = entries.filter(e => e.type === "PAYMENT_OUT").reduce((s, e) => s + e.amount, 0);
-  const expenses     = entries.filter(e => e.type === "EXPENSE").reduce((s, e) => s + e.amount, 0);
-  const floatAmt     = entries.filter(e => e.type === "FLOAT").reduce((s, e) => s + e.amount, 0);
+  const activeEntries = entries.filter(e => !e.isReversed); // exclude reversed entries
 
-  // POS sales payments received during the shift
-  const posByMethod: Record<string, number> = {};
-  for (const p of posPayments) posByMethod[p.method] = (p._sum.amount ?? 0);
-  const posCash  = posByMethod["CASH"]  ?? 0;
-  const posMpesa = posByMethod["MPESA"] ?? 0;
-  const posOther = Object.entries(posByMethod).filter(([m]) => m !== "CASH" && m !== "MPESA").reduce((s, [, v]) => s + v, 0);
-  const posTotal = Object.values(posByMethod).reduce((s, v) => s + v, 0);
+  const payIn    = activeEntries.filter(e => e.type === "PAYMENT_IN"  && e.amount > 0).reduce((s, e) => s + e.amount, 0);
+  const payOut   = activeEntries.filter(e => e.type === "PAYMENT_OUT" && e.amount > 0).reduce((s, e) => s + e.amount, 0);
+  const expenses = activeEntries.filter(e => e.type === "EXPENSE"     && e.amount > 0).reduce((s, e) => s + e.amount, 0);
+  const floatAmt = activeEntries.filter(e => e.type === "FLOAT").reduce((s, e) => s + e.amount, 0);
 
-  const payIn = manualPayIn + posTotal;
-  const net   = shift.openingBalance + payIn - payOut - expenses + floatAmt;
+  // Break down pay-ins by payment method
+  const byMethod: Record<string, number> = {};
+  for (const e of activeEntries.filter(e => e.type === "PAYMENT_IN" && e.amount > 0)) {
+    byMethod[e.method] = (byMethod[e.method] ?? 0) + e.amount;
+  }
+  const cashTotal  = byMethod["CASH"]  ?? 0;
+  const mpesaTotal = byMethod["MPESA"] ?? 0;
+  const cardTotal  = byMethod["CARD"]  ?? 0;
+  const otherTotal = Object.entries(byMethod)
+    .filter(([m]) => !["CASH", "MPESA", "CARD"].includes(m))
+    .reduce((s, [, v]) => s + v, 0);
+
+  const net = shift.openingBalance + payIn - payOut - expenses + floatAmt;
 
   res.json({
     openingBalance: shift.openingBalance,
-    payIn, manualPayIn, posTotal, posCash, posMpesa, posOther, posByMethod,
-    payOut, expenses, floatAmt, net,
+    payIn, payOut, expenses, floatAmt, net,
+    cashTotal, mpesaTotal, cardTotal, otherTotal, byMethod,
+    closingBalance: shift.closingBalance,
+    variance: shift.closingBalance != null ? shift.closingBalance - net : null,
     entries,
   });
 });

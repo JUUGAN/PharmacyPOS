@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
 import prisma from "../lib/prisma";
-import { authenticate, requireRole, JWT_SECRET } from "../middleware/authenticate";
+import { authenticate, requireRole, getJwtSecret } from "../middleware/authenticate";
 
 const ADMIN_ROLES = ["SUPER_ADMIN", "ADMIN", "BUSINESS_ADMIN"];
 const SUPER_ROLES = ["SUPER_ADMIN", "ADMIN"];
@@ -33,7 +33,7 @@ router.post("/login", async (req, res) => {
     return;
   }
   const payload = { userId: user.id, username: user.username, name: user.name, role: user.role, branchId: user.branchId ?? undefined };
-  const token = jwt.sign(payload, JWT_SECRET, { expiresIn: "24h" });
+  const token = jwt.sign(payload, getJwtSecret(), { expiresIn: "24h" });
   res.json({ token, user: { ...payload, branch: user.branch } });
 });
 

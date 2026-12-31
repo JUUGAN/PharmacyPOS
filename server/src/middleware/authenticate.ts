@@ -1,8 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 
-const JWT_SECRET = process.env.JWT_SECRET || "pharmacy-pos-secret-2024";
-
 export interface AuthPayload {
   userId: string;
   username: string;
@@ -19,6 +17,13 @@ declare global {
   }
 }
 
+// Read at call-time (after dotenv has run), never fall back to a known string.
+export function getJwtSecret(): string {
+  const s = process.env.JWT_SECRET;
+  if (!s) throw new Error("JWT_SECRET environment variable is not configured. Add it to .env");
+  return s;
+}
+
 export function authenticate(req: Request, res: Response, next: NextFunction) {
   const header = req.headers.authorization;
   if (!header?.startsWith("Bearer ")) {
@@ -27,7 +32,7 @@ export function authenticate(req: Request, res: Response, next: NextFunction) {
   }
   try {
     const token = header.slice(7);
-    const payload = jwt.verify(token, JWT_SECRET) as AuthPayload;
+    const payload = jwt.verify(token, getJwtSecret()) as AuthPayload;
     req.user = payload;
     next();
   } catch {
@@ -45,4 +50,5 @@ export function requireRole(...roles: string[]) {
   };
 }
 
-export { JWT_SECRET };
+// Keep for callers that import it; they should migrate to getJwtSecret().
+export const JWT_SECRET = { toString: () => getJwtSecret() } as unknown as string;

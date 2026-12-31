@@ -221,8 +221,13 @@ router.post("/", async (req, res) => {
   const userId = (req as any).user?.userId;
   // Block selling below average cost price
   const itemIds = data.items.map(i => i.itemId);
+  const sellingWh = await prisma.warehouse.findFirst({ where: { branchId: data.branchId, isDefault: true } });
   const [costBatches, itemNames] = await Promise.all([
-    prisma.stockBatch.groupBy({ by: ["itemId"], where: { itemId: { in: itemIds }, quantity: { gt: 0 } }, _avg: { costPrice: true } }),
+    prisma.stockBatch.groupBy({
+      by: ["itemId"],
+      where: { itemId: { in: itemIds }, quantity: { gt: 0 }, ...(sellingWh ? { warehouseId: sellingWh.id } : {}) },
+      _avg: { costPrice: true },
+    }),
     prisma.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, name: true } }),
   ]);
   const costMap = Object.fromEntries(costBatches.map(b => [b.itemId, b._avg.costPrice ?? 0]));
@@ -237,9 +242,18 @@ router.post("/", async (req, res) => {
   }
 
   const { lines, subTotal, discount, taxAmount, total, invoiceDiscount } = calcTotals(data.items, data.invoiceDiscount ?? 0);
-  const count = await prisma.invoice.count();
-  const invoiceNo = `INV-${String(count + 1).padStart(7, "0")}`;
+
+  // Validate payment does not exceed invoice total
   const paid = (data.payments ?? []).reduce((s, p) => s + p.amount, 0);
+  if (paid > total + 0.001) {
+    res.status(400).json({ error: `Payment total (KES ${paid.toFixed(2)}) exceeds invoice total (KES ${total.toFixed(2)})` });
+    return;
+  }
+
+  // Concurrency-safe invoice number via DB sequence
+  const [{ nextval: invSeq }] = await prisma.$queryRaw<[{ nextval: bigint }]>`SELECT nextval('invoice_no_seq')`;
+  const invoiceNo = `INV-${String(Number(invSeq)).padStart(7, "0")}`;
+
   const paymentStatus = paid >= total ? "PAID" : paid > 0 ? "PARTIAL" : "UNPAID";
 
   const invoice = await prisma.$transaction(async (tx) => {
@@ -280,10 +294,13 @@ router.post("/", async (req, res) => {
       },
     });
     if (data.payments?.length) {
-      const payCount = await tx.payment.count();
+      // Each call to nextval is atomic — no race condition for concurrent sales
+      const payNos = await Promise.all(
+        data.payments.map(() => tx.$queryRaw<[{ nextval: bigint }]>`SELECT nextval('payment_no_seq')`)
+      );
       await tx.payment.createMany({
         data: data.payments.map((p, i) => ({
-          paymentNo: `PAY-${String(payCount + i + 1).padStart(7, "0")}`,
+          paymentNo: `PAY-${String(Number(payNos[i][0].nextval)).padStart(7, "0")}`,
           invoiceId: inv.id,
           customerId: data.customerId,
           method: p.method,
@@ -319,24 +336,38 @@ router.post("/", async (req, res) => {
         }
       }
     }
-    // Deduct stock FIFO by expiry (quantities in base PCS unit)
-    const wh = await tx.warehouse.findFirst({ where: { branchId: data.branchId, isDefault: true } });
+    // Deduct stock FEFO (First Expiry, First Out) — scoped to the selling warehouse
+    const wh = sellingWh; // reuse the warehouse already fetched before the transaction
+    const now = new Date();
     for (const line of lines) {
       const baseQty = line.quantity * (line.uomFactor ?? 1);
       const itemMeta = await tx.item.findUnique({ where: { id: line.itemId }, select: { isInventoryItem: true, name: true } });
       if (itemMeta?.isInventoryItem !== false) {
-        const stock = await tx.stockBatch.aggregate({ where: { itemId: line.itemId }, _sum: { quantity: true } });
+        const stock = await tx.stockBatch.aggregate({
+          where: {
+            itemId: line.itemId,
+            quantity: { gt: 0 },
+            ...(wh ? { warehouseId: wh.id } : {}),
+            OR: [{ expiryDate: null }, { expiryDate: { gt: now } }],
+          },
+          _sum: { quantity: true },
+        });
         const available = stock._sum.quantity ?? 0;
         if (available < baseQty) {
-          throw new Error(`Insufficient stock for "${itemMeta?.name ?? line.itemId}". Available: ${available} PCS, required: ${baseQty} PCS`);
+          throw new Error(`Insufficient stock for "${itemMeta?.name ?? line.itemId}" in this branch. Available: ${available} PCS, required: ${baseQty} PCS`);
         }
       }
       let remaining = baseQty;
       let firstBatch: { batchNo: string; expiryDate: Date | null } | null = null;
       let firstBatchQty = 0;
       const batches = await tx.stockBatch.findMany({
-        where: { itemId: line.itemId, quantity: { gt: 0 } },
-        orderBy: { expiryDate: "asc" },
+        where: {
+          itemId: line.itemId,
+          quantity: { gt: 0 },
+          ...(wh ? { warehouseId: wh.id } : {}),
+          OR: [{ expiryDate: null }, { expiryDate: { gt: now } }],
+        },
+        orderBy: { expiryDate: "asc" }, // FEFO
       });
       for (const batch of batches) {
         if (remaining <= 0) break;
@@ -412,10 +443,10 @@ router.post("/:id/payment", async (req, res) => {
   if (invoice.balance <= 0) { res.status(400).json({ error: "Invoice is already fully paid" }); return; }
   if (body.amount > invoice.balance + 0.001) { res.status(400).json({ error: `Payment amount (${body.amount}) exceeds outstanding balance (${invoice.balance.toFixed(2)})` }); return; }
 
-  const payCount = await prisma.payment.count();
+  const [{ nextval: paySeq }] = await prisma.$queryRaw<[{ nextval: bigint }]>`SELECT nextval('payment_no_seq')`;
   const payment = await prisma.payment.create({
     data: {
-      paymentNo: `PAY-${String(payCount + 1).padStart(7, "0")}`,
+      paymentNo: `PAY-${String(Number(paySeq)).padStart(7, "0")}`,
       invoiceId: invoice.id,
       customerId: invoice.customerId ?? undefined,
       method: body.method,
