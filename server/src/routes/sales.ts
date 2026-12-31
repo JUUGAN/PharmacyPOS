@@ -386,9 +386,13 @@ router.post("/", async (req, res) => {
             throw new Error(`Insufficient stock for "${itemMeta?.name ?? line.itemId}" in this branch. Available: ${available} PCS, required: ${baseQty} PCS`);
           }
         }
+        // ── FEFO batch allocation — record every batch consumed ─────────────
+        const invoiceItem = await tx.invoiceItem.findFirst({
+          where: { invoiceId: inv.id, itemId: line.itemId },
+          select: { id: true },
+        });
         let remaining = baseQty;
-        let firstBatch: { batchNo: string; expiryDate: Date | null } | null = null;
-        let firstBatchQty = 0;
+        const allocations: { batchNo: string; expiryDate: Date | null; quantity: number }[] = [];
         const batches = await tx.stockBatch.findMany({
           where: {
             itemId: line.itemId,
@@ -402,13 +406,27 @@ router.post("/", async (req, res) => {
           if (remaining <= 0) break;
           const take = Math.min(batch.quantity, remaining);
           await tx.stockBatch.update({ where: { id: batch.id }, data: { quantity: batch.quantity - take } });
-          if (!firstBatch) { firstBatch = batch; firstBatchQty = take; }
+          allocations.push({ batchNo: batch.batchNo, expiryDate: batch.expiryDate, quantity: take });
           remaining -= take;
         }
-        if (firstBatch) {
-          await tx.invoiceItem.updateMany({
-            where: { invoiceId: inv.id, itemId: line.itemId },
-            data: { batchNo: firstBatch.batchNo, batchQty: firstBatchQty, expiryDate: firstBatch.expiryDate },
+        if (allocations.length > 0 && invoiceItem) {
+          // Set the primary batch on the line (first expiry = soonest) for display
+          const first = allocations[0];
+          await tx.invoiceItem.update({
+            where: { id: invoiceItem.id },
+            data: { batchNo: first.batchNo, batchQty: allocations.reduce((s, a) => s + a.quantity, 0), expiryDate: first.expiryDate },
+          });
+          // Write full per-batch allocation records
+          await tx.invoiceBatchAllocation.createMany({
+            data: allocations.map(a => ({
+              invoiceId: inv.id,
+              invoiceItemId: invoiceItem.id,
+              itemId: line.itemId,
+              warehouseId: wh?.id ?? null,
+              batchNo: a.batchNo,
+              expiryDate: a.expiryDate,
+              quantity: a.quantity,
+            })),
           });
         }
         if (wh) {
@@ -590,8 +608,7 @@ router.post("/:id/post", async (req, res) => {
         }
       }
       let remaining = baseQty;
-      let firstBatch: { batchNo: string; expiryDate: Date | null } | null = null;
-      let firstBatchQty = 0;
+      const allocations: { batchNo: string; expiryDate: Date | null; quantity: number }[] = [];
       const batches = await tx.stockBatch.findMany({
         where: { itemId: line.itemId, quantity: { gt: 0 }, ...(wh ? { warehouseId: wh.id } : {}), OR: [{ expiryDate: null }, { expiryDate: { gt: now } }] },
         orderBy: { expiryDate: "asc" },
@@ -600,13 +617,25 @@ router.post("/:id/post", async (req, res) => {
         if (remaining <= 0) break;
         const take = Math.min(batch.quantity, remaining);
         await tx.stockBatch.update({ where: { id: batch.id }, data: { quantity: batch.quantity - take } });
-        if (!firstBatch) { firstBatch = batch; firstBatchQty = take; }
+        allocations.push({ batchNo: batch.batchNo, expiryDate: batch.expiryDate, quantity: take });
         remaining -= take;
       }
-      if (firstBatch) {
-        await tx.invoiceItem.updateMany({
-          where: { invoiceId: invoice.id, itemId: line.itemId },
-          data: { batchNo: firstBatch.batchNo, batchQty: firstBatchQty, expiryDate: firstBatch.expiryDate },
+      if (allocations.length > 0) {
+        const first = allocations[0];
+        await tx.invoiceItem.update({
+          where: { id: line.id },
+          data: { batchNo: first.batchNo, batchQty: allocations.reduce((s, a) => s + a.quantity, 0), expiryDate: first.expiryDate },
+        });
+        await tx.invoiceBatchAllocation.createMany({
+          data: allocations.map(a => ({
+            invoiceId: invoice.id,
+            invoiceItemId: line.id,
+            itemId: line.itemId,
+            warehouseId: wh?.id ?? null,
+            batchNo: a.batchNo,
+            expiryDate: a.expiryDate,
+            quantity: a.quantity,
+          })),
         });
       }
       if (wh) {
@@ -620,7 +649,7 @@ router.post("/:id/post", async (req, res) => {
 
   const updated = await prisma.invoice.findUniqueOrThrow({
     where: { id: invoice.id },
-    include: { customer: true, branch: true, items: { include: { item: { include: { uom: true } }, uom: true } }, payments: true },
+    include: { customer: true, branch: true, items: { include: { item: { include: { uom: true } }, uom: true, batchAllocations: { orderBy: { createdAt: "asc" } } } }, payments: true },
   });
   res.json(updated);
 });
@@ -641,6 +670,21 @@ router.post("/:id/unhold", async (req, res) => {
   if (invoice.status !== "HELD") { res.status(400).json({ error: "Invoice is not on hold" }); return; }
   const updated = await prisma.invoice.update({ where: { id: req.params.id }, data: { status: "DRAFT" } });
   res.json(updated);
+});
+
+// GET /api/sales/batch-trace/:batchNo — all invoices that consumed a given batch
+// Supports product recalls, expiry investigations and supplier claims
+router.get("/batch-trace/:batchNo", requireRole("MANAGER"), async (req, res) => {
+  const allocations = await prisma.invoiceBatchAllocation.findMany({
+    where: { batchNo: req.params.batchNo as string },
+    include: {
+      invoice: { select: { id: true, invoiceNo: true, date: true, status: true, customer: { select: { name: true } } } },
+      item:    { select: { id: true, name: true, code: true } },
+      warehouse: { select: { name: true } },
+    },
+    orderBy: { createdAt: "asc" },
+  });
+  res.json(allocations);
 });
 
 export default router;

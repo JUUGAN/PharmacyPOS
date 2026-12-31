@@ -97,8 +97,9 @@ model Warehouse {
   stockMovements  StockMovement[]
   adjustmentItems StockAdjustmentItem[]
   countItems      StockCountItem[]
-  transfersFrom   StockTransfer[]       @relation("TransferFromWH")
-  transfersTo     StockTransfer[]       @relation("TransferToWH")
+  transfersFrom    StockTransfer[]          @relation("TransferFromWH")
+  transfersTo      StockTransfer[]          @relation("TransferToWH")
+  batchAllocations InvoiceBatchAllocation[]
 }
 
 // BpType: CUSTOMER | SUPPLIER | INSURANCE | BOTH
@@ -287,6 +288,7 @@ model Item {
   updatedAt           DateTime             @updatedAt
   stockBatches        StockBatch[]
   invoiceItems        InvoiceItem[]
+  batchAllocations    InvoiceBatchAllocation[]
   poItems             PurchaseOrderItem[]
   grnItems            GRNItem[]
   stockMovements      StockMovement[]
@@ -661,13 +663,14 @@ model Invoice {
   baseInvoiceId  String?
   baseInvoice    Invoice? @relation("InvoiceCreditMemos", fields: [baseInvoiceId], references: [id])
   creditMemos    Invoice[] @relation("InvoiceCreditMemos")
-  items          InvoiceItem[]
-  payments       Payment[]
-  etrSubmission  EtrSubmission?
-  pdCheques      PDCheque[]
-  poaApplications POAApplication[]
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
+  items            InvoiceItem[]
+  payments         Payment[]
+  etrSubmission    EtrSubmission?
+  pdCheques        PDCheque[]
+  poaApplications  POAApplication[]
+  batchAllocations InvoiceBatchAllocation[]
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
 }
 
 model InvoiceItem {
@@ -688,6 +691,30 @@ model InvoiceItem {
   batchNo    String?
   batchQty   Float?
   expiryDate DateTime?
+  batchAllocations InvoiceBatchAllocation[]
+}
+
+// Full per-batch allocation record for every invoice line.
+// A single line may consume stock from multiple batches (FEFO split).
+// Essential for recall traceability, expiry investigations and supplier claims.
+model InvoiceBatchAllocation {
+  id            String       @id @default(cuid())
+  invoiceId     String
+  invoice       Invoice      @relation(fields: [invoiceId], references: [id])
+  invoiceItemId String
+  invoiceItem   InvoiceItem  @relation(fields: [invoiceItemId], references: [id])
+  itemId        String
+  item          Item         @relation(fields: [itemId], references: [id])
+  warehouseId   String?
+  warehouse     Warehouse?   @relation(fields: [warehouseId], references: [id])
+  batchNo       String
+  expiryDate    DateTime?
+  quantity      Float        // base unit (PCS) quantity taken from this batch
+  createdAt     DateTime     @default(now())
+
+  @@index([invoiceId])
+  @@index([invoiceItemId])
+  @@index([itemId, batchNo])
 }
 
 // PaymentMethod: CASH | MPESA | INSURANCE | CREDIT | CHEQUE | CARD | BANK_TRANSFER
