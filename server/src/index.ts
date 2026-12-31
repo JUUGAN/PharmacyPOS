@@ -50,6 +50,9 @@ async function initSequences() {
       prisma.$executeRaw`CREATE SEQUENCE IF NOT EXISTS payment_no_seq`,
       prisma.$executeRaw`CREATE SEQUENCE IF NOT EXISTS credit_note_seq`,
       prisma.$executeRaw`CREATE SEQUENCE IF NOT EXISTS ap_credit_note_seq`,
+      prisma.$executeRaw`CREATE SEQUENCE IF NOT EXISTS transfer_no_seq`,
+      prisma.$executeRaw`CREATE SEQUENCE IF NOT EXISTS patient_code_seq`,
+      prisma.$executeRaw`CREATE SEQUENCE IF NOT EXISTS rx_no_seq`,
     ]);
     const [lastInv, lastPay, lastCM, lastAP] = await Promise.all([
       prisma.invoice.findFirst({ where: { invoiceNo: { startsWith: "INV-" } }, orderBy: { createdAt: "desc" }, select: { invoiceNo: true } }),

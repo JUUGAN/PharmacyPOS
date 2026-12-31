@@ -23,6 +23,9 @@ import pdCheques from "./pdCheques";
 import paymentsOnAccount from "./paymentsOnAccount";
 import banks from "./banks";
 import tills from "./tills";
+import patients from "./patients";
+import prescriptions from "./prescriptions";
+import stockTransfers from "./stockTransfers";
 import prisma from "../lib/prisma";
 
 const router = Router();
@@ -94,5 +97,8 @@ router.use("/pd-cheques", pdCheques);
 router.use("/payments-on-account", paymentsOnAccount);
 router.use("/banks", banks);
 router.use("/tills", tills);
+router.use("/patients", patients);
+router.use("/prescriptions", prescriptions);
+router.use("/stock-transfers", stockTransfers);
 
 export default router;

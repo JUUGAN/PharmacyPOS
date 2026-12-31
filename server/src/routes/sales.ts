@@ -21,13 +21,15 @@ const InvoiceItemSchema = z.object({
 });
 
 const InvoiceSchema = z.object({
-  customerId: z.string().optional(),
-  branchId: z.string(),
-  date: z.string().optional(),
-  dueDate: z.string().optional(),
+  customerId:     z.string().optional(),
+  patientId:      z.string().optional(),
+  prescriptionId: z.string().optional(),
+  branchId:       z.string(),
+  date:           z.string().optional(),
+  dueDate:        z.string().optional(),
   prescriptionNo: z.string().optional(),
-  doctorName: z.string().optional(),
-  notes: z.string().optional(),
+  doctorName:     z.string().optional(),
+  notes:          z.string().optional(),
   invoiceDiscount: z.number().min(0).optional(),
   // draft: true → save without stock deduction; false (default) → post immediately
   draft: z.boolean().optional().default(false),
@@ -241,21 +243,37 @@ router.post("/", async (req, res) => {
   // Block selling below average cost price
   const itemIds = data.items.map(i => i.itemId);
   const sellingWh = await prisma.warehouse.findFirst({ where: { branchId: data.branchId, isDefault: true } });
-  const [costBatches, itemNames] = await Promise.all([
+  const [costBatches] = await Promise.all([
     prisma.stockBatch.groupBy({
       by: ["itemId"],
       where: { itemId: { in: itemIds }, quantity: { gt: 0 }, ...(sellingWh ? { warehouseId: sellingWh.id } : {}) },
       _avg: { costPrice: true },
     }),
-    prisma.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, name: true } }),
   ]);
   const costMap = Object.fromEntries(costBatches.map(b => [b.itemId, b._avg.costPrice ?? 0]));
-  const nameMap = Object.fromEntries(itemNames.map(i => [i.id, i.name]));
+  // Fetch full item details for controlled/prescription checks
+  const itemMetas = await prisma.item.findMany({
+    where: { id: { in: itemIds } },
+    select: { id: true, name: true, isControlled: true, requirePrescription: true, interactionWarning: true },
+  });
+  const nameMap      = Object.fromEntries(itemMetas.map(i => [i.id, i.name]));
+  const itemMetaMap  = Object.fromEntries(itemMetas.map(i => [i.id, i]));
+
   for (const item of data.items) {
     const avgCost = costMap[item.itemId] ?? 0;
     const unitPricePerBase = item.unitPrice / (item.uomFactor ?? 1);
     if (avgCost > 0 && unitPricePerBase < avgCost * 0.999) {
       res.status(400).json({ error: `Price for "${nameMap[item.itemId] ?? item.itemId}" (KES ${item.unitPrice.toFixed(2)}) is below cost (KES ${(avgCost * (item.uomFactor ?? 1)).toFixed(2)})` });
+      return;
+    }
+    // Controlled drugs: prescription number is mandatory at sale time (not for drafts/held)
+    const meta = itemMetaMap[item.itemId];
+    if (!data.draft && !data.held && meta?.isControlled && !data.prescriptionNo && !data.prescriptionId) {
+      res.status(400).json({ error: `"${meta.name}" is a controlled drug. A prescription number is required to dispense it.` });
+      return;
+    }
+    if (!data.draft && !data.held && meta?.requirePrescription && !data.prescriptionNo && !data.prescriptionId) {
+      res.status(400).json({ error: `"${meta.name}" requires a valid prescription.` });
       return;
     }
   }
@@ -283,7 +301,9 @@ router.post("/", async (req, res) => {
     const inv = await tx.invoice.create({
       data: {
         invoiceNo,
-        customerId: data.customerId,
+        customerId:     data.customerId,
+        patientId:      data.patientId,
+        prescriptionId: data.prescriptionId,
         branchId: data.branchId,
         userId,
         date: data.date ? new Date(data.date) : undefined,
@@ -416,6 +436,26 @@ router.post("/", async (req, res) => {
     }
     return inv;
   });
+
+  // Record controlled drug dispensing — fire-and-forget, non-blocking
+  if (!isSave) {
+    const controlledLines = data.items.filter(i => itemMetaMap[i.itemId]?.isControlled);
+    if (controlledLines.length > 0) {
+      void Promise.all(controlledLines.map(line =>
+        prisma.controlledDrugLog.create({
+          data: {
+            invoiceId: invoice.id,
+            itemId: line.itemId,
+            patientId: data.patientId ?? null,
+            prescriptionNo: data.prescriptionNo ?? data.prescriptionId ?? "N/A",
+            quantity: line.quantity,
+            pharmacistId: userId ?? null,
+            branchId: data.branchId,
+          },
+        }).catch(e => console.warn("[ControlledDrugLog] Write failed:", e.message))
+      ));
+    }
+  }
 
   // Fire-and-forget ETR/TIMS submission — only for posted invoices
   if (!isSave) setImmediate(async () => {

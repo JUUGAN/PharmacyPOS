@@ -111,4 +111,41 @@ router.post("/:id/cancel", async (req, res) => {
   res.json(updated);
 });
 
+// Suggested POs: items below reorder level + their preferred supplier
+router.get("/suggested", async (req, res) => {
+  const { branchId } = req.query as Record<string, string>;
+  const whIds: string[] = [];
+  if (branchId) {
+    const whs = await prisma.warehouse.findMany({ where: { branchId }, select: { id: true } });
+    whIds.push(...whs.map(w => w.id));
+  }
+  const groups = await prisma.stockBatch.groupBy({
+    by: ["itemId"],
+    where: { quantity: { gt: 0 }, ...(whIds.length ? { warehouseId: { in: whIds } } : {}) },
+    _sum: { quantity: true },
+  });
+  const qtyMap = Object.fromEntries(groups.map(g => [g.itemId, g._sum.quantity ?? 0]));
+  const items = await prisma.item.findMany({
+    where: { id: { in: Object.keys(qtyMap) }, isInventoryItem: true, isPurchaseItem: true, reorderLevel: { gt: 0 } },
+    include: {
+      uom: true,
+      suppliers: { where: { isPreferred: true }, include: { businessPartner: { select: { id: true, name: true } } }, take: 1 },
+    },
+  });
+  const low = items
+    .filter(i => qtyMap[i.id] <= i.reorderLevel)
+    .map(i => ({
+      itemId:         i.id,
+      itemCode:       i.code,
+      itemName:       i.name,
+      uom:            i.uom.name,
+      currentStock:   qtyMap[i.id],
+      reorderLevel:   i.reorderLevel,
+      suggestedQty:   Math.max(1, i.reorderLevel * 2 - qtyMap[i.id]),
+      preferredSupplier: i.suppliers[0]?.businessPartner ?? null,
+      lastCost:       i.suppliers[0]?.lastCost ?? null,
+    }));
+  res.json(low);
+});
+
 export default router;

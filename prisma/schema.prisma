@@ -43,6 +43,10 @@ model User {
   pdChequesApproved        PDCheque[]        @relation("PDChequeApprovedBy")
   poaCreated               PaymentOnAccount[] @relation("POACreatedBy")
   poaApplicationsCreated   POAApplication[]  @relation("POAApplicationCreatedBy")
+  transfersRequested       StockTransfer[]    @relation("TransferRequested")
+  transfersDispatched      StockTransfer[]    @relation("TransferDispatched")
+  transfersReceived        StockTransfer[]    @relation("TransferReceived")
+  controlledDrugLogs       ControlledDrugLog[]
 }
 
 // ─── MASTERS ─────────────────────────────────────────────────────────────────
@@ -73,6 +77,10 @@ model Branch {
   supplierInvoices  SupplierInvoice[]  @relation("BranchSupplierInvoices")
   pdCheques         PDCheque[]
   paymentsOnAccount PaymentOnAccount[]
+  patients          Patient[]
+  prescriptions     Prescription[]
+  transfersFrom     StockTransfer[]    @relation("TransferFrom")
+  transfersTo       StockTransfer[]    @relation("TransferTo")
 }
 
 model Warehouse {
@@ -89,6 +97,8 @@ model Warehouse {
   stockMovements  StockMovement[]
   adjustmentItems StockAdjustmentItem[]
   countItems      StockCountItem[]
+  transfersFrom   StockTransfer[]       @relation("TransferFromWH")
+  transfersTo     StockTransfer[]       @relation("TransferToWH")
 }
 
 // BpType: CUSTOMER | SUPPLIER | INSURANCE | BOTH
@@ -271,6 +281,7 @@ model Item {
   isPurchaseItem      Boolean              @default(true)
   isBatchManaged      Boolean              @default(true)
   isActive            Boolean              @default(true)
+  interactionWarning  String?
   notes               String?
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
@@ -286,6 +297,11 @@ model Item {
   suppliers           ItemSupplier[]
   quotationLines      QuotationLine[]
   supplierInvoiceItems SupplierInvoiceItem[]
+  prescriptionItems    PrescriptionItem[]
+  controlledDrugLogs   ControlledDrugLog[]
+  transferItems        StockTransferItem[]
+
+  @@index([barcode])
 }
 
 model ItemSupplier {
@@ -388,6 +404,8 @@ model StockBatch {
   quantity    Float     @default(0)
   costPrice   Float     @default(0)
   supplierId  String?
+  quarantined Boolean   @default(false)
+  quarantineReason String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   grnItem     GRNItem?
@@ -616,6 +634,10 @@ model Invoice {
   invoiceNo      String           @unique
   customerId     String?
   customer       BusinessPartner? @relation(fields: [customerId], references: [id])
+  patientId      String?
+  patient        Patient?         @relation(fields: [patientId], references: [id])
+  prescriptionId String?
+  prescription   Prescription?    @relation(fields: [prescriptionId], references: [id])
   branchId       String
   branch         Branch           @relation(fields: [branchId], references: [id])
   userId         String?
@@ -923,4 +945,129 @@ model POAApplication {
   date        DateTime         @default(now())
   createdById String?
   createdBy   User?            @relation("POAApplicationCreatedBy", fields: [createdById], references: [id])
+}
+
+// ─── PATIENTS & PRESCRIPTIONS ─────────────────────────────────────────────────
+
+// Gender: M | F | OTHER
+model Patient {
+  id            String         @id @default(cuid())
+  code          String         @unique
+  name          String
+  phone         String?
+  phone2        String?
+  email         String?
+  dob           DateTime?
+  gender        String?
+  nhifNo        String?
+  kraPin        String?
+  address       String?
+  allergies     String?
+  notes         String?
+  branchId      String?
+  branch        Branch?        @relation(fields: [branchId], references: [id])
+  isActive      Boolean        @default(true)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  prescriptions Prescription[]
+  invoices      Invoice[]
+
+  @@index([phone])
+}
+
+// RxStatus: OPEN | PARTIAL | FULFILLED | EXPIRED | CANCELLED
+model Prescription {
+  id           String             @id @default(cuid())
+  rxNo         String             @unique
+  patientId    String
+  patient      Patient            @relation(fields: [patientId], references: [id])
+  branchId     String?
+  branch       Branch?            @relation(fields: [branchId], references: [id])
+  doctorName   String
+  doctorPin    String?
+  facilityName String?
+  date         DateTime           @default(now())
+  expiryDate   DateTime?
+  status       String             @default("OPEN")
+  notes        String?
+  items        PrescriptionItem[]
+  invoices     Invoice[]
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+}
+
+model PrescriptionItem {
+  id             String       @id @default(cuid())
+  prescriptionId String
+  prescription   Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  itemId         String
+  item           Item         @relation(fields: [itemId], references: [id])
+  quantity       Float
+  dispensed      Float        @default(0)
+  instructions   String?
+}
+
+// Immutable record of every controlled-drug dispensing event (Schedule 1–5 drugs)
+model ControlledDrugLog {
+  id             String    @id @default(cuid())
+  invoiceId      String
+  itemId         String
+  item           Item      @relation(fields: [itemId], references: [id])
+  patientId      String?
+  prescriptionNo String
+  quantity       Float
+  pharmacistId   String?
+  pharmacist     User?     @relation(fields: [pharmacistId], references: [id])
+  branchId       String
+  date           DateTime  @default(now())
+  createdAt      DateTime  @default(now())
+
+  @@index([itemId, date])
+  @@index([branchId, date])
+}
+
+// ─── STOCK TRANSFERS ──────────────────────────────────────────────────────────
+
+// TransferStatus: DRAFT | DISPATCHED | RECEIVED | CANCELLED
+model StockTransfer {
+  id              String              @id @default(cuid())
+  transferNo      String              @unique
+  fromBranchId    String
+  fromBranch      Branch              @relation("TransferFrom", fields: [fromBranchId], references: [id])
+  toBranchId      String
+  toBranch        Branch              @relation("TransferTo", fields: [toBranchId], references: [id])
+  fromWarehouseId String
+  fromWarehouse   Warehouse           @relation("TransferFromWH", fields: [fromWarehouseId], references: [id])
+  toWarehouseId   String?
+  toWarehouse     Warehouse?          @relation("TransferToWH", fields: [toWarehouseId], references: [id])
+  requestedById   String?
+  requestedBy     User?               @relation("TransferRequested", fields: [requestedById], references: [id])
+  dispatchedById  String?
+  dispatchedBy    User?               @relation("TransferDispatched", fields: [dispatchedById], references: [id])
+  receivedById    String?
+  receivedBy      User?               @relation("TransferReceived", fields: [receivedById], references: [id])
+  status          String              @default("DRAFT")
+  requestedAt     DateTime            @default(now())
+  dispatchedAt    DateTime?
+  receivedAt      DateTime?
+  notes           String?
+  items           StockTransferItem[]
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  @@index([fromBranchId, status])
+  @@index([toBranchId, status])
+}
+
+model StockTransferItem {
+  id         String        @id @default(cuid())
+  transferId String
+  transfer   StockTransfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
+  itemId     String
+  item       Item          @relation(fields: [itemId], references: [id])
+  batchNo    String?
+  expiryDate DateTime?
+  requested  Float
+  dispatched Float         @default(0)
+  received   Float         @default(0)
 }

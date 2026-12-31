@@ -117,6 +117,42 @@ router.get("/search", async (req, res) => {
   return res.json(items.map(i => ({ ...i, stockOnHand: stockMap[i.id] ?? 0, avgCostPrice: costMap[i.id] ?? 0 })));
 });
 
+// Barcode lookup — must be defined BEFORE /:id to avoid shadowing
+router.get("/barcode/:barcode", async (req, res) => {
+  const barcode = req.params.barcode as string;
+  const item = await prisma.item.findFirst({
+    where: { barcode, isActive: true },
+    include: {
+      uom: true,
+      taxGroup: true,
+      uomGroup: { include: { lines: { include: { uom: true } } } },
+    },
+  });
+  if (!item) { res.status(404).json({ error: `No item found for barcode ${barcode}` }); return; }
+  res.json(item);
+});
+
+// Price lookup for a specific pricelist and UoM
+router.get("/:id/price", async (req, res) => {
+  const itemId = req.params.id as string;
+  const { pricelistId, uomId } = req.query as Record<string, string>;
+  if (!pricelistId) {
+    const item = await prisma.item.findUniqueOrThrow({ where: { id: itemId }, select: { sellingPrice: true, wholesalePrice: true, insurancePrice: true } });
+    res.json(item);
+    return;
+  }
+  const entry = await prisma.pricelistEntry.findFirst({
+    where: { pricelistId, itemId, ...(uomId ? { uomId } : {}) },
+    include: { uom: true },
+  });
+  if (!entry) {
+    const item = await prisma.item.findUniqueOrThrow({ where: { id: itemId }, select: { sellingPrice: true } });
+    res.json({ unitPrice: item.sellingPrice, source: "default" });
+    return;
+  }
+  res.json({ unitPrice: entry.unitPrice, uomId: entry.uomId, uomName: entry.uom.name, source: "pricelist" });
+});
+
 router.get("/:id", async (req, res) => {
   const [item, stockBatches, costBatches] = await Promise.all([
     prisma.item.findUniqueOrThrow({

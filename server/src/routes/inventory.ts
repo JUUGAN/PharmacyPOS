@@ -102,6 +102,56 @@ router.get("/stock/expiring", async (req, res) => {
   res.json(batches);
 });
 
+// Near-expiry batches (more explicit endpoint, respects branch scope)
+router.get("/stock/expiring", async (req, res) => {
+  const { days = "90" } = req.query as Record<string, string>;
+  const scope = getBranchScope(req);
+  const whIds: string[] = [];
+  if (scope.branchId) {
+    const whs = await prisma.warehouse.findMany({ where: { branchId: scope.branchId }, select: { id: true } });
+    whIds.push(...whs.map(w => w.id));
+  }
+  const cutoff = new Date(Date.now() + parseInt(days) * 86_400_000);
+  const batches = await prisma.stockBatch.findMany({
+    where: {
+      quantity: { gt: 0 },
+      quarantined: false,
+      expiryDate: { lte: cutoff, gte: new Date() },
+      ...(whIds.length ? { warehouseId: { in: whIds } } : {}),
+    },
+    include: {
+      item:      { include: { uom: true, category: true } },
+      warehouse: { include: { branch: true } },
+    },
+    orderBy: { expiryDate: "asc" },
+  });
+  res.json(batches);
+});
+
+// Quarantine / unquarantine a batch — MANAGER role required
+router.patch("/batches/:id/quarantine", async (req, res) => {
+  const id = req.params.id as string;
+  const { quarantined, reason } = z.object({
+    quarantined: z.boolean(),
+    reason:      z.string().optional(),
+  }).parse(req.body);
+  const batch = await prisma.stockBatch.update({
+    where: { id },
+    data: { quarantined, quarantineReason: quarantined ? (reason ?? null) : null },
+  });
+  res.json(batch);
+});
+
+// Get a single batch
+router.get("/batches/:id", async (req, res) => {
+  const id = req.params.id as string;
+  const batch = await prisma.stockBatch.findUniqueOrThrow({
+    where: { id },
+    include: { item: { include: { uom: true } }, warehouse: { include: { branch: true } } },
+  });
+  res.json(batch);
+});
+
 // ─── GRN ─────────────────────────────────────────────────────────────────────
 
 router.get("/grn", async (req, res) => {
