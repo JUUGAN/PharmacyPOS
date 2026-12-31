@@ -138,27 +138,42 @@ router.post("/shifts/:id/entries", async (req, res) => {
 });
 
 // Reverse entry (creates a cancelling entry — no hard deletes)
+// The conditional update (where: { isReversed: false }) is the atomic guard:
+// whichever of two concurrent requests wins the update proceeds; the other
+// gets count=0 and receives 409. No separate read-then-write race possible.
 router.post("/entries/:id/reverse", async (req, res) => {
   const userId = (req as any).user?.userId;
+
+  // Fetch once to validate the entry exists and is not itself a reversal.
+  // isReversal never changes after creation, so reading it outside the
+  // transaction is safe; only isReversed needs the atomic guard below.
   const original = await prisma.cashierEntry.findUniqueOrThrow({ where: { id: req.params.id } });
-  if (original.isReversed) { res.status(400).json({ error: "Entry already reversed" }); return; }
   if (original.isReversal) { res.status(400).json({ error: "Cannot reverse a reversal entry" }); return; }
-  await prisma.$transaction([
-    prisma.cashierEntry.create({
+
+  const result = await prisma.$transaction(async (tx) => {
+    // Atomically mark the original as reversed, but only if it isn't already.
+    const { count } = await tx.cashierEntry.updateMany({
+      where: { id: original.id, isReversed: false },
+      data:  { isReversed: true },
+    });
+    if (count === 0) return null; // lost the race — already reversed
+
+    return tx.cashierEntry.create({
       data: {
-        shiftId: original.shiftId,
-        type: original.type,
-        method: original.method,
-        amount: -Math.abs(original.amount),
-        reference: original.reference,
+        shiftId:     original.shiftId,
+        type:        original.type,
+        method:      original.method,
+        amount:      -Math.abs(original.amount),
+        reference:   original.reference,
         description: `REVERSAL of: ${original.description || original.id}`,
         createdById: userId,
-        isReversal: true,
-        reversalOf: original.id,
+        isReversal:  true,
+        reversalOf:  original.id,
       },
-    }),
-    prisma.cashierEntry.update({ where: { id: original.id }, data: { isReversed: true } }),
-  ]);
+    });
+  });
+
+  if (!result) { res.status(409).json({ error: "Entry already reversed" }); return; }
   res.json({ success: true });
 });
 
