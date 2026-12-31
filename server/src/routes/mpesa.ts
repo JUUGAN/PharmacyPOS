@@ -49,8 +49,9 @@ router.get("/status/:checkoutRequestId", async (req, res) => {
   res.json({ status: tx.status, mpesaRef: tx.mpesaRef, resultDesc: tx.resultDesc });
 });
 
-// Callback from Safaricom (public endpoint, no auth middleware)
-router.post("/callback", async (req, res) => {
+// Callback from Safaricom.
+// Exported so routes/index.ts can register it at the public (pre-auth) level.
+export const mpesaCallbackHandler: import("express").RequestHandler = async (req, res) => {
   // Always ACK 200 immediately — Safaricom will retry on non-200
   res.json({ ResultCode: 0, ResultDesc: "Accepted" });
 
@@ -98,7 +99,10 @@ router.post("/callback", async (req, res) => {
   } catch (err: any) {
     console.error("[M-Pesa] Callback processing error:", err.message);
   }
-});
+};
+
+// Register callback within the mpesa router too (authenticated context uses same handler)
+router.post("/callback", mpesaCallbackHandler);
 
 // Auto-apply M-Pesa payment to a posted invoice (idempotent — checks for duplicate mpesaRef)
 async function applyMpesaPaymentToInvoice(invoiceId: string, amount: number, mpesaRef: string, phone: string) {

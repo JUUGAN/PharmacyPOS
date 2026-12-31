@@ -12,7 +12,8 @@ import purchaseOrders from "./purchaseOrders";
 import stockAdjustments from "./stockAdjustments";
 import quotations from "./quotations";
 import cashier from "./cashier";
-import mpesa from "./mpesa";
+import mpesa, { mpesaCallbackHandler } from "./mpesa";
+import sap from "./sap";
 import etr from "./etr";
 import supplierInvoices from "./supplierInvoices";
 import reports from "./reports";
@@ -34,17 +35,20 @@ const router = Router();
 router.use("/auth", auth);
 router.use("/settings", settings);
 router.get("/health", async (_req, res) => {
+  const m = process.memoryUsage();
   const result: Record<string, any> = {
     status: "ok",
+    version: process.env.npm_package_version ?? "1.0.0",
     uptime: Math.floor(process.uptime()),
-    timestamp: new Date(),
-    memory: (() => {
-      const m = process.memoryUsage();
-      return { heapUsedMB: Math.round(m.heapUsed / 1024 / 1024), heapTotalMB: Math.round(m.heapTotal / 1024 / 1024), rssMB: Math.round(m.rss / 1024 / 1024) };
-    })(),
-    checks: {} as Record<string, string>,
+    timestamp: new Date().toISOString(),
+    memory: {
+      heapUsedMB: Math.round(m.heapUsed / 1024 / 1024),
+      heapTotalMB: Math.round(m.heapTotal / 1024 / 1024),
+      rssMB: Math.round(m.rss / 1024 / 1024),
+    },
+    checks: {} as Record<string, any>,
   };
-  // Database check
+  // Database connectivity
   try {
     await prisma.$queryRaw`SELECT 1`;
     result.checks.database = "ok";
@@ -53,25 +57,23 @@ router.get("/health", async (_req, res) => {
     result.checks.databaseError = e.message?.slice(0, 120);
     result.status = "degraded";
   }
+  // eTIMS outbox — pending/failed submissions that need retry
+  try {
+    result.checks.etrPending = await prisma.etrSubmission.count({
+      where: { status: { in: ["PENDING", "FAILED"] }, controlNo: null },
+    });
+  } catch { result.checks.etrPending = -1; }
+  // M-Pesa — transactions pending confirmation in the last 24 hours
+  try {
+    result.checks.mpesaPending = await prisma.mpesaTransaction.count({
+      where: { status: "PENDING", createdAt: { gte: new Date(Date.now() - 86400000) } },
+    });
+  } catch { result.checks.mpesaPending = -1; }
   res.status(result.status === "ok" ? 200 : 503).json(result);
 });
 
-// Safaricom callback — must be reachable without auth
-router.post("/mpesa/callback", async (req, res) => {
-  const body = req.body?.Body?.stkCallback;
-  if (!body) { res.json({ ResultCode: 0, ResultDesc: "Accepted" }); return; }
-  const { CheckoutRequestID, ResultCode, ResultDesc, CallbackMetadata } = body;
-  const data: any = { resultCode: ResultCode, resultDesc: ResultDesc };
-  if (ResultCode === 0 && CallbackMetadata?.Item) {
-    const mpesaRef = CallbackMetadata.Item.find((i: any) => i.Name === "MpesaReceiptNumber")?.Value;
-    if (mpesaRef) data.mpesaRef = mpesaRef;
-    data.status = "SUCCESS";
-  } else {
-    data.status = "FAILED";
-  }
-  await prisma.mpesaTransaction.updateMany({ where: { checkoutRequestId: CheckoutRequestID }, data });
-  res.json({ ResultCode: 0, ResultDesc: "Accepted" });
-});
+// Safaricom STK callback — public, hardened handler with IP check and idempotency
+router.post("/mpesa/callback", mpesaCallbackHandler);
 
 // All routes below require JWT
 router.use(authenticate);
@@ -90,6 +92,7 @@ router.use("/mpesa", mpesa);
 router.use("/etr", etr);
 router.use("/supplier-invoices", supplierInvoices);
 router.use("/reports", reports);
+router.use("/sap", sap);
 router.use("/assets", assets);
 router.use("/credit-memos", creditMemos);
 router.use("/import", dataImport);
