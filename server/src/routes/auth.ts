@@ -46,7 +46,7 @@ router.get("/me", authenticate, async (req, res) => {
   res.json(stripPassword(user));
 });
 
-router.get("/users", authenticate, async (_req, res) => {
+router.get("/users", authenticate, requireRole(...ADMIN_ROLES), async (_req, res) => {
   const users = await prisma.user.findMany({
     include: { branch: { select: { id: true, name: true } } },
     orderBy: { name: "asc" },

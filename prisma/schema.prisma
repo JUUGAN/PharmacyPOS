@@ -69,6 +69,7 @@ model Branch {
   stockCounts       StockCount[]
   quotations        Quotation[]
   cashierShifts     CashierShift[]
+  tills             Till[]
   supplierInvoices  SupplierInvoice[]  @relation("BranchSupplierInvoices")
   pdCheques         PDCheque[]
   paymentsOnAccount PaymentOnAccount[]
@@ -747,23 +748,44 @@ model QuotationLine {
   createdAt   DateTime      @default(now())
 }
 
+// ─── TILLS / REGISTERS ───────────────────────────────────────────────────────
+
+// A till is a physical POS terminal or cash drawer in a branch.
+// Multiple tills allow multiple cashiers to work simultaneously in the same branch.
+model Till {
+  id        String         @id @default(cuid())
+  code      String
+  name      String
+  branchId  String
+  branch    Branch         @relation(fields: [branchId], references: [id])
+  isActive  Boolean        @default(true)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+  shifts    CashierShift[]
+
+  @@unique([branchId, code])
+}
+
 // ─── CASHIER SHIFT ────────────────────────────────────────────────────────────
 
 // ShiftStatus: OPEN | CLOSED
 // EntryType: PAYMENT_IN | PAYMENT_OUT | EXPENSE | FLOAT
 model CashierShift {
-  id             String         @id @default(cuid())
-  branchId       String
-  branch         Branch         @relation(fields: [branchId], references: [id])
-  openedById     String?
-  closedById     String?
-  openingBalance Float          @default(0)
-  closingBalance Float?
-  status         String         @default("OPEN")
-  notes          String?
-  openedAt       DateTime       @default(now())
-  closedAt       DateTime?
-  entries        CashierEntry[]
+  id                 String         @id @default(cuid())
+  branchId           String
+  branch             Branch         @relation(fields: [branchId], references: [id])
+  tillId             String?
+  till               Till?          @relation(fields: [tillId], references: [id])
+  openedById         String?
+  closedById         String?
+  openingBalance     Float          @default(0)
+  closingBalance     Float?
+  status             String         @default("OPEN")
+  notes              String?
+  openedAt           DateTime       @default(now())
+  closedAt           DateTime?
+  reconciliationData Json?
+  entries            CashierEntry[]
 }
 
 model CashierEntry {

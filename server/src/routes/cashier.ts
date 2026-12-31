@@ -12,12 +12,16 @@ const EntrySchema = z.object({
   description: z.string().optional(),
 });
 
-// Get current open shift for a branch
+// Get current open shift for a branch (or a specific till)
 router.get("/shifts/current", async (req, res) => {
-  const { branchId } = req.query as Record<string, string>;
+  const { branchId, tillId } = req.query as Record<string, string>;
   const shift = await prisma.cashierShift.findFirst({
-    where: { status: "OPEN", ...(branchId ? { branchId } : {}) },
-    include: { branch: { select: { name: true } }, entries: { orderBy: { createdAt: "desc" } } },
+    where: { status: "OPEN", ...(tillId ? { tillId } : branchId ? { branchId } : {}) },
+    include: {
+      branch: { select: { name: true } },
+      till: { select: { name: true, code: true } },
+      entries: { orderBy: { createdAt: "desc" } },
+    },
     orderBy: { openedAt: "desc" },
   });
   res.json(shift);
@@ -39,31 +43,85 @@ router.get("/shifts", async (req, res) => {
   res.json({ data, total });
 });
 
-// Open shift
+// Open shift — supports individual tills so multiple cashiers can work simultaneously
 router.post("/shifts/open", async (req, res) => {
-  const data = z.object({ branchId: z.string(), openingBalance: z.number().min(0).default(0), notes: z.string().optional() }).parse(req.body);
+  const data = z.object({
+    branchId: z.string(),
+    tillId: z.string().optional(),
+    openingBalance: z.number().min(0).default(0),
+    notes: z.string().optional(),
+  }).parse(req.body);
   const userId = (req as any).user?.userId;
 
-  // Ensure no other open shift for this branch
-  const existing = await prisma.cashierShift.findFirst({ where: { branchId: data.branchId, status: "OPEN" } });
-  if (existing) { res.status(400).json({ error: "A shift is already open for this branch" }); return; }
+  if (data.tillId) {
+    // Till-aware: one open shift per till
+    const existing = await prisma.cashierShift.findFirst({ where: { tillId: data.tillId, status: "OPEN" } });
+    if (existing) {
+      res.status(400).json({ error: "This till already has an open shift. Close it before opening a new one." });
+      return;
+    }
+  } else {
+    // Legacy: one open shift per branch (no till assigned)
+    const existing = await prisma.cashierShift.findFirst({ where: { branchId: data.branchId, tillId: null, status: "OPEN" } });
+    if (existing) {
+      res.status(400).json({ error: "A shift is already open for this branch. Assign a till to allow multiple simultaneous shifts." });
+      return;
+    }
+  }
 
   const shift = await prisma.cashierShift.create({
     data: { ...data, openedById: userId, status: "OPEN" },
-    include: { branch: { select: { name: true } } },
+    include: { branch: { select: { name: true } }, till: { select: { name: true, code: true } } },
   });
   res.status(201).json(shift);
 });
 
-// Close shift
+// Close shift — calculates and stores an immutable reconciliation snapshot
 router.put("/shifts/:id/close", async (req, res) => {
   const { closingBalance, notes } = z.object({ closingBalance: z.number().min(0), notes: z.string().optional() }).parse(req.body);
   const userId = (req as any).user?.userId;
-  const shift = await prisma.cashierShift.update({
+
+  const shift = await prisma.cashierShift.findUniqueOrThrow({ where: { id: req.params.id } });
+  if (shift.status === "CLOSED") { res.status(400).json({ error: "Shift is already closed" }); return; }
+
+  // Build the reconciliation snapshot from entries — same logic as /summary
+  const entries = await prisma.cashierEntry.findMany({ where: { shiftId: req.params.id } });
+  const active = entries.filter(e => !e.isReversed);
+  const payIn    = active.filter(e => e.type === "PAYMENT_IN"  && e.amount > 0).reduce((s, e) => s + e.amount, 0);
+  const payOut   = active.filter(e => e.type === "PAYMENT_OUT" && e.amount > 0).reduce((s, e) => s + e.amount, 0);
+  const expenses = active.filter(e => e.type === "EXPENSE"     && e.amount > 0).reduce((s, e) => s + e.amount, 0);
+  const floatAmt = active.filter(e => e.type === "FLOAT").reduce((s, e) => s + e.amount, 0);
+  const byMethod: Record<string, number> = {};
+  for (const e of active.filter(e => e.type === "PAYMENT_IN" && e.amount > 0)) {
+    byMethod[e.method] = (byMethod[e.method] ?? 0) + e.amount;
+  }
+  const expectedCash = shift.openingBalance + (byMethod["CASH"] ?? 0) - payOut - expenses + floatAmt;
+  const variance     = closingBalance - expectedCash;
+
+  const reconciliationData = {
+    closedAt: new Date().toISOString(),
+    closedById: userId,
+    openingBalance: shift.openingBalance,
+    payIn, payOut, expenses, floatAmt,
+    byMethod,
+    expectedCash,
+    closingBalance,
+    variance,
+    entryCount: entries.length,
+  };
+
+  const updated = await prisma.cashierShift.update({
     where: { id: req.params.id },
-    data: { status: "CLOSED", closingBalance, closedAt: new Date(), closedById: userId, ...(notes ? { notes } : {}) },
+    data: {
+      status: "CLOSED",
+      closingBalance,
+      closedAt: new Date(),
+      closedById: userId,
+      reconciliationData,
+      ...(notes ? { notes } : {}),
+    },
   });
-  res.json(shift);
+  res.json(updated);
 });
 
 // Add entry to shift
@@ -188,9 +246,19 @@ router.post("/invoices/:id/collect", async (req, res) => {
   res.json(result);
 });
 
-// Summary for a shift (totals by type, all from cashier entries — single source of truth)
+// Summary for a shift.  Closed shifts return the immutable reconciliation snapshot stored at close time.
 router.get("/shifts/:id/summary", async (req, res) => {
   const shift = await prisma.cashierShift.findUniqueOrThrow({ where: { id: req.params.id } });
+
+  // For closed shifts, return the stored snapshot so the closing report is immutable
+  if (shift.status === "CLOSED" && shift.reconciliationData) {
+    const entries = await prisma.cashierEntry.findMany({
+      where: { shiftId: req.params.id },
+      orderBy: { createdAt: "desc" },
+      include: { createdBy: { select: { id: true, name: true } } },
+    });
+    return res.json({ ...shift.reconciliationData as object, entries, isClosed: true });
+  }
 
   // All entries for this shift are the single source of truth.
   // POS sales already create PAYMENT_IN entries (in sales.ts and cashier collect),

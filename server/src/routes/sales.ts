@@ -27,6 +27,10 @@ const InvoiceSchema = z.object({
   doctorName: z.string().optional(),
   notes: z.string().optional(),
   invoiceDiscount: z.number().min(0).optional(),
+  // draft: true → save without stock deduction; false (default) → post immediately
+  draft: z.boolean().optional().default(false),
+  // held: true → suspend sale (HELD status) without stock deduction
+  held: z.boolean().optional().default(false),
   items: z.array(InvoiceItemSchema).min(1),
   payments: z.array(z.object({
     method: z.enum(PAY_METHODS),
@@ -243,9 +247,13 @@ router.post("/", async (req, res) => {
 
   const { lines, subTotal, discount, taxAmount, total, invoiceDiscount } = calcTotals(data.items, data.invoiceDiscount ?? 0);
 
-  // Validate payment does not exceed invoice total
-  const paid = (data.payments ?? []).reduce((s, p) => s + p.amount, 0);
-  if (paid > total + 0.001) {
+  // Determine lifecycle status
+  const isSave = data.draft || data.held; // DRAFT or HELD — no stock deduction, no payments
+  const invoiceStatus = data.held ? "HELD" : data.draft ? "DRAFT" : "POSTED";
+
+  // Validate payment does not exceed invoice total (only for immediate POST)
+  const paid = isSave ? 0 : (data.payments ?? []).reduce((s, p) => s + p.amount, 0);
+  if (!isSave && paid > total + 0.001) {
     res.status(400).json({ error: `Payment total (KES ${paid.toFixed(2)}) exceeds invoice total (KES ${total.toFixed(2)})` });
     return;
   }
@@ -268,7 +276,7 @@ router.post("/", async (req, res) => {
         prescriptionNo: data.prescriptionNo,
         doctorName: data.doctorName,
         notes: data.notes,
-        status: "POSTED",
+        status: invoiceStatus,
         paymentStatus,
         subTotal,
         discount,
@@ -293,106 +301,109 @@ router.post("/", async (req, res) => {
         },
       },
     });
-    if (data.payments?.length) {
-      // Each call to nextval is atomic — no race condition for concurrent sales
-      const payNos = await Promise.all(
-        data.payments.map(() => tx.$queryRaw<[{ nextval: bigint }]>`SELECT nextval('payment_no_seq')`)
-      );
-      await tx.payment.createMany({
-        data: data.payments.map((p, i) => ({
-          paymentNo: `PAY-${String(Number(payNos[i][0].nextval)).padStart(7, "0")}`,
-          invoiceId: inv.id,
-          customerId: data.customerId,
-          method: p.method,
-          amount: p.amount,
-          mpesaRef: p.mpesaRef,
-          chequeNo: p.chequeNo,
-          insuranceId: p.insuranceId,
-          claimNo: p.claimNo,
-          memberNo: (p as any).memberNo,
-          collectedById: userId ?? null,
-        })),
-      });
-      // Record each payment as a cashier entry in the current open shift
-      const openShift = await tx.cashierShift.findFirst({
-        where: { status: "OPEN", branchId: data.branchId },
-        orderBy: { openedAt: "desc" },
-      });
-      if (openShift) {
-        for (const p of data.payments) {
-          if (p.amount > 0) {
-            await tx.cashierEntry.create({
-              data: {
-                shiftId: openShift.id,
-                type: "PAYMENT_IN",
-                method: p.method,
-                amount: p.amount,
-                reference: p.mpesaRef || p.chequeNo || undefined,
-                description: `POS Sale ${invoiceNo}`,
-                createdById: userId ?? null,
-              },
-            });
+    if (!isSave) {
+      // ── Payments ────────────────────────────────────────────────────────────
+      if (data.payments?.length) {
+        // Each call to nextval is atomic — no race condition for concurrent sales
+        const payNos = await Promise.all(
+          data.payments.map(() => tx.$queryRaw<[{ nextval: bigint }]>`SELECT nextval('payment_no_seq')`)
+        );
+        await tx.payment.createMany({
+          data: data.payments.map((p, i) => ({
+            paymentNo: `PAY-${String(Number(payNos[i][0].nextval)).padStart(7, "0")}`,
+            invoiceId: inv.id,
+            customerId: data.customerId,
+            method: p.method,
+            amount: p.amount,
+            mpesaRef: p.mpesaRef,
+            chequeNo: p.chequeNo,
+            insuranceId: p.insuranceId,
+            claimNo: p.claimNo,
+            memberNo: (p as any).memberNo,
+            collectedById: userId ?? null,
+          })),
+        });
+        // Record each payment as a cashier entry in the current open shift
+        const openShift = await tx.cashierShift.findFirst({
+          where: { status: "OPEN", branchId: data.branchId },
+          orderBy: { openedAt: "desc" },
+        });
+        if (openShift) {
+          for (const p of data.payments) {
+            if (p.amount > 0) {
+              await tx.cashierEntry.create({
+                data: {
+                  shiftId: openShift.id,
+                  type: "PAYMENT_IN",
+                  method: p.method,
+                  amount: p.amount,
+                  reference: p.mpesaRef || p.chequeNo || undefined,
+                  description: `POS Sale ${invoiceNo}`,
+                  createdById: userId ?? null,
+                },
+              });
+            }
           }
         }
       }
-    }
-    // Deduct stock FEFO (First Expiry, First Out) — scoped to the selling warehouse
-    const wh = sellingWh; // reuse the warehouse already fetched before the transaction
-    const now = new Date();
-    for (const line of lines) {
-      const baseQty = line.quantity * (line.uomFactor ?? 1);
-      const itemMeta = await tx.item.findUnique({ where: { id: line.itemId }, select: { isInventoryItem: true, name: true } });
-      if (itemMeta?.isInventoryItem !== false) {
-        const stock = await tx.stockBatch.aggregate({
+      // ── Stock deduction: FEFO + warehouse scope ──────────────────────────────
+      const wh = sellingWh;
+      const now = new Date();
+      for (const line of lines) {
+        const baseQty = line.quantity * (line.uomFactor ?? 1);
+        const itemMeta = await tx.item.findUnique({ where: { id: line.itemId }, select: { isInventoryItem: true, name: true } });
+        if (itemMeta?.isInventoryItem !== false) {
+          const stock = await tx.stockBatch.aggregate({
+            where: {
+              itemId: line.itemId,
+              quantity: { gt: 0 },
+              ...(wh ? { warehouseId: wh.id } : {}),
+              OR: [{ expiryDate: null }, { expiryDate: { gt: now } }],
+            },
+            _sum: { quantity: true },
+          });
+          const available = stock._sum.quantity ?? 0;
+          if (available < baseQty) {
+            throw new Error(`Insufficient stock for "${itemMeta?.name ?? line.itemId}" in this branch. Available: ${available} PCS, required: ${baseQty} PCS`);
+          }
+        }
+        let remaining = baseQty;
+        let firstBatch: { batchNo: string; expiryDate: Date | null } | null = null;
+        let firstBatchQty = 0;
+        const batches = await tx.stockBatch.findMany({
           where: {
             itemId: line.itemId,
             quantity: { gt: 0 },
             ...(wh ? { warehouseId: wh.id } : {}),
             OR: [{ expiryDate: null }, { expiryDate: { gt: now } }],
           },
-          _sum: { quantity: true },
+          orderBy: { expiryDate: "asc" }, // FEFO
         });
-        const available = stock._sum.quantity ?? 0;
-        if (available < baseQty) {
-          throw new Error(`Insufficient stock for "${itemMeta?.name ?? line.itemId}" in this branch. Available: ${available} PCS, required: ${baseQty} PCS`);
+        for (const batch of batches) {
+          if (remaining <= 0) break;
+          const take = Math.min(batch.quantity, remaining);
+          await tx.stockBatch.update({ where: { id: batch.id }, data: { quantity: batch.quantity - take } });
+          if (!firstBatch) { firstBatch = batch; firstBatchQty = take; }
+          remaining -= take;
         }
-      }
-      let remaining = baseQty;
-      let firstBatch: { batchNo: string; expiryDate: Date | null } | null = null;
-      let firstBatchQty = 0;
-      const batches = await tx.stockBatch.findMany({
-        where: {
-          itemId: line.itemId,
-          quantity: { gt: 0 },
-          ...(wh ? { warehouseId: wh.id } : {}),
-          OR: [{ expiryDate: null }, { expiryDate: { gt: now } }],
-        },
-        orderBy: { expiryDate: "asc" }, // FEFO
-      });
-      for (const batch of batches) {
-        if (remaining <= 0) break;
-        const take = Math.min(batch.quantity, remaining);
-        await tx.stockBatch.update({ where: { id: batch.id }, data: { quantity: batch.quantity - take } });
-        if (!firstBatch) { firstBatch = batch; firstBatchQty = take; }
-        remaining -= take;
-      }
-      if (firstBatch) {
-        await tx.invoiceItem.updateMany({
-          where: { invoiceId: inv.id, itemId: line.itemId },
-          data: { batchNo: firstBatch.batchNo, batchQty: firstBatchQty, expiryDate: firstBatch.expiryDate },
-        });
-      }
-      if (wh) {
-        await tx.stockMovement.create({
-          data: { type: "SALE", itemId: line.itemId, warehouseId: wh.id, quantity: -baseQty, reference: invoiceNo, userId: req.user?.userId },
-        });
+        if (firstBatch) {
+          await tx.invoiceItem.updateMany({
+            where: { invoiceId: inv.id, itemId: line.itemId },
+            data: { batchNo: firstBatch.batchNo, batchQty: firstBatchQty, expiryDate: firstBatch.expiryDate },
+          });
+        }
+        if (wh) {
+          await tx.stockMovement.create({
+            data: { type: "SALE", itemId: line.itemId, warehouseId: wh.id, quantity: -baseQty, reference: invoiceNo, userId: req.user?.userId },
+          });
+        }
       }
     }
     return inv;
   });
 
-  // Fire-and-forget ETR/TIMS submission
-  setImmediate(async () => {
+  // Fire-and-forget ETR/TIMS submission — only for posted invoices
+  if (!isSave) setImmediate(async () => {
     try {
       const full = await prisma.invoice.findUnique({ where: { id: invoice.id }, include: { items: { include: { item: true } } } });
       if (!full) return;
@@ -506,6 +517,89 @@ router.post("/:id/void", async (req, res) => {
     });
   });
   res.json({ success: true });
+});
+
+// ─── Post a DRAFT or HELD invoice (runs stock deduction) ─────────────────────
+router.post("/:id/post", async (req, res) => {
+  const userId = (req as any).user?.userId;
+  const invoice = await prisma.invoice.findUniqueOrThrow({
+    where: { id: req.params.id },
+    include: { items: true },
+  });
+  if (!["DRAFT", "HELD"].includes(invoice.status)) {
+    res.status(400).json({ error: `Invoice is already ${invoice.status} and cannot be posted again` });
+    return;
+  }
+
+  const wh = await prisma.warehouse.findFirst({ where: { branchId: invoice.branchId, isDefault: true } });
+  const now = new Date();
+
+  await prisma.$transaction(async (tx) => {
+    for (const line of invoice.items) {
+      const baseQty = line.quantity * (line.uomFactor ?? 1);
+      const itemMeta = await tx.item.findUnique({ where: { id: line.itemId }, select: { isInventoryItem: true, name: true } });
+      if (itemMeta?.isInventoryItem !== false) {
+        const stock = await tx.stockBatch.aggregate({
+          where: { itemId: line.itemId, quantity: { gt: 0 }, ...(wh ? { warehouseId: wh.id } : {}), OR: [{ expiryDate: null }, { expiryDate: { gt: now } }] },
+          _sum: { quantity: true },
+        });
+        const available = stock._sum.quantity ?? 0;
+        if (available < baseQty) {
+          throw new Error(`Insufficient stock for "${itemMeta?.name ?? line.itemId}". Available: ${available}, required: ${baseQty}`);
+        }
+      }
+      let remaining = baseQty;
+      let firstBatch: { batchNo: string; expiryDate: Date | null } | null = null;
+      let firstBatchQty = 0;
+      const batches = await tx.stockBatch.findMany({
+        where: { itemId: line.itemId, quantity: { gt: 0 }, ...(wh ? { warehouseId: wh.id } : {}), OR: [{ expiryDate: null }, { expiryDate: { gt: now } }] },
+        orderBy: { expiryDate: "asc" },
+      });
+      for (const batch of batches) {
+        if (remaining <= 0) break;
+        const take = Math.min(batch.quantity, remaining);
+        await tx.stockBatch.update({ where: { id: batch.id }, data: { quantity: batch.quantity - take } });
+        if (!firstBatch) { firstBatch = batch; firstBatchQty = take; }
+        remaining -= take;
+      }
+      if (firstBatch) {
+        await tx.invoiceItem.updateMany({
+          where: { invoiceId: invoice.id, itemId: line.itemId },
+          data: { batchNo: firstBatch.batchNo, batchQty: firstBatchQty, expiryDate: firstBatch.expiryDate },
+        });
+      }
+      if (wh) {
+        await tx.stockMovement.create({
+          data: { type: "SALE", itemId: line.itemId, warehouseId: wh.id, quantity: -baseQty, reference: invoice.invoiceNo, userId },
+        });
+      }
+    }
+    await tx.invoice.update({ where: { id: invoice.id }, data: { status: "POSTED" } });
+  });
+
+  const updated = await prisma.invoice.findUniqueOrThrow({
+    where: { id: invoice.id },
+    include: { customer: true, branch: true, items: { include: { item: { include: { uom: true } }, uom: true } }, payments: true },
+  });
+  res.json(updated);
+});
+
+// ─── Hold / Unhold a sale ─────────────────────────────────────────────────────
+router.post("/:id/hold", async (req, res) => {
+  const invoice = await prisma.invoice.findUniqueOrThrow({ where: { id: req.params.id } });
+  if (!["DRAFT", "HELD"].includes(invoice.status)) {
+    res.status(400).json({ error: "Only DRAFT invoices can be placed on hold" });
+    return;
+  }
+  const updated = await prisma.invoice.update({ where: { id: req.params.id }, data: { status: "HELD" } });
+  res.json(updated);
+});
+
+router.post("/:id/unhold", async (req, res) => {
+  const invoice = await prisma.invoice.findUniqueOrThrow({ where: { id: req.params.id } });
+  if (invoice.status !== "HELD") { res.status(400).json({ error: "Invoice is not on hold" }); return; }
+  const updated = await prisma.invoice.update({ where: { id: req.params.id }, data: { status: "DRAFT" } });
+  res.json(updated);
 });
 
 export default router;
