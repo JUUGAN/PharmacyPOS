@@ -393,4 +393,408 @@ router.get("/general-ledger", async (req, res) => {
   }
 });
 
+// ─── Sales Trend ──────────────────────────────────────────────────────────────
+// groupBy: day | week | month
+router.get("/sales/trend", async (req, res) => {
+  try {
+    const { dateFrom, dateTo, groupBy = "day", branchId } = req.query as Record<string, string>;
+    if (!dateFrom) return res.status(400).json({ error: "dateFrom is required" });
+    const from = new Date(dateFrom + "T00:00:00");
+    const to = dateTo ? new Date(dateTo + "T23:59:59") : new Date();
+    const where: any = { status: "POSTED", date: { gte: from, lte: to } };
+    if (branchId) where.branchId = branchId;
+
+    const invoices = await prisma.invoice.findMany({
+      where,
+      select: { date: true, total: true, paid: true, balance: true, type: true },
+      orderBy: { date: "asc" },
+    });
+
+    const buckets: Record<string, { period: string; revenue: number; paid: number; balance: number; count: number; refunds: number }> = {};
+
+    function periodKey(d: Date) {
+      if (groupBy === "month") return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      if (groupBy === "week") {
+        const start = new Date(d); start.setDate(d.getDate() - d.getDay());
+        return start.toISOString().slice(0, 10);
+      }
+      return d.toISOString().slice(0, 10);
+    }
+
+    for (const inv of invoices) {
+      const key = periodKey(new Date(inv.date));
+      if (!buckets[key]) buckets[key] = { period: key, revenue: 0, paid: 0, balance: 0, count: 0, refunds: 0 };
+      if (inv.type === "CREDIT_NOTE") {
+        buckets[key].refunds += inv.total;
+      } else {
+        buckets[key].revenue += inv.total;
+        buckets[key].paid += inv.paid;
+        buckets[key].balance += inv.balance;
+        buckets[key].count += 1;
+      }
+    }
+
+    const rows = Object.values(buckets).sort((a, b) => a.period.localeCompare(b.period));
+    const totals = rows.reduce((s, r) => ({ revenue: s.revenue + r.revenue, paid: s.paid + r.paid, balance: s.balance + r.balance, count: s.count + r.count, refunds: s.refunds + r.refunds }), { revenue: 0, paid: 0, balance: 0, count: 0, refunds: 0 });
+
+    res.json({ rows, totals, groupBy });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ─── Itemwise Sales ───────────────────────────────────────────────────────────
+router.get("/sales/itemwise", async (req, res) => {
+  try {
+    const { dateFrom, dateTo, branchId, categoryId, limit = "500" } = req.query as Record<string, string>;
+    if (!dateFrom) return res.status(400).json({ error: "dateFrom is required" });
+    const from = new Date(dateFrom + "T00:00:00");
+    const to = dateTo ? new Date(dateTo + "T23:59:59") : new Date();
+
+    const invWhere: any = { status: "POSTED", date: { gte: from, lte: to } };
+    if (branchId) invWhere.branchId = branchId;
+
+    const grouped = await prisma.invoiceItem.groupBy({
+      by: ["itemId"],
+      where: { invoice: invWhere },
+      _sum: { quantity: true, lineTotal: true, discount: true },
+      _count: { id: true },
+      orderBy: { _sum: { lineTotal: "desc" } },
+      take: parseInt(limit),
+    });
+
+    if (!grouped.length) return res.json({ rows: [], totalRevenue: 0, totalQty: 0, totalGP: 0 });
+
+    const itemIds = grouped.map(g => g.itemId);
+
+    const [items, avgCosts] = await Promise.all([
+      prisma.item.findMany({
+        where: { id: { in: itemIds }, ...(categoryId ? { categoryId } : {}) },
+        include: { uom: { select: { code: true } }, category: { select: { name: true } } },
+      }),
+      prisma.stockBatch.groupBy({
+        by: ["itemId"],
+        where: { itemId: { in: itemIds } },
+        _avg: { costPrice: true },
+      }),
+    ]);
+
+    const itemMap = Object.fromEntries(items.map(i => [i.id, i]));
+    const costMap = Object.fromEntries(avgCosts.map(a => [a.itemId, a._avg.costPrice ?? 0]));
+
+    const rows = grouped
+      .filter(g => itemMap[g.itemId])
+      .map(g => {
+        const item = itemMap[g.itemId];
+        const qty = g._sum.quantity ?? 0;
+        const revenue = g._sum.lineTotal ?? 0;
+        const avgCost = costMap[g.itemId] ?? 0;
+        const cogs = qty * avgCost;
+        const gp = revenue - cogs;
+        const gpPct = revenue > 0 ? (gp / revenue) * 100 : 0;
+        return { item: { id: item.id, name: item.name, code: item.code, uom: item.uom, category: item.category }, qty, revenue, avgCost, cogs, gp, gpPct, txCount: g._count.id };
+      });
+
+    const totalRevenue = rows.reduce((s, r) => s + r.revenue, 0);
+    const totalQty = rows.reduce((s, r) => s + r.qty, 0);
+    const totalCOGS = rows.reduce((s, r) => s + r.cogs, 0);
+    const totalGP = totalRevenue - totalCOGS;
+
+    res.json({ rows, totalRevenue, totalQty, totalCOGS, totalGP, gpPct: totalRevenue > 0 ? (totalGP / totalRevenue) * 100 : 0 });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ─── Gross Profit Summary ─────────────────────────────────────────────────────
+router.get("/sales/gross-profit", async (req, res) => {
+  try {
+    const { dateFrom, dateTo, branchId } = req.query as Record<string, string>;
+    if (!dateFrom) return res.status(400).json({ error: "dateFrom is required" });
+    const from = new Date(dateFrom + "T00:00:00");
+    const to = dateTo ? new Date(dateTo + "T23:59:59") : new Date();
+
+    const invWhere: any = { status: "POSTED", date: { gte: from, lte: to } };
+    if (branchId) invWhere.branchId = branchId;
+
+    const entryWhere: any = { type: "EXPENSE", createdAt: { gte: from, lte: to } };
+    if (branchId) entryWhere.shift = { branchId };
+
+    const [invoiceAgg, invoiceItems, expenses] = await Promise.all([
+      prisma.invoice.aggregate({ where: { ...invWhere, type: { not: "CREDIT_NOTE" } }, _sum: { total: true, paid: true, balance: true }, _count: { id: true } }),
+      prisma.invoiceItem.findMany({ where: { invoice: invWhere }, select: { itemId: true, quantity: true } }),
+      prisma.cashierEntry.aggregate({ where: { ...entryWhere, isReversal: false, isReversed: false }, _sum: { amount: true } }),
+    ]);
+
+    const revenue = invoiceAgg._sum.total ?? 0;
+    const invoiceCount = invoiceAgg._count.id;
+
+    // COGS = sum (qty × avgCostByItem)
+    const itemQtyMap: Record<string, number> = {};
+    for (const ii of invoiceItems) {
+      itemQtyMap[ii.itemId] = (itemQtyMap[ii.itemId] ?? 0) + ii.quantity;
+    }
+    const itemIds = Object.keys(itemQtyMap);
+    const avgCosts = itemIds.length > 0
+      ? await prisma.stockBatch.groupBy({ by: ["itemId"], where: { itemId: { in: itemIds } }, _avg: { costPrice: true } })
+      : [];
+    const costMap = Object.fromEntries(avgCosts.map(a => [a.itemId, a._avg.costPrice ?? 0]));
+    const cogs = Object.entries(itemQtyMap).reduce((s, [id, qty]) => s + qty * (costMap[id] ?? 0), 0);
+
+    const grossProfit = revenue - cogs;
+    const gpPct = revenue > 0 ? (grossProfit / revenue) * 100 : 0;
+    const operatingExpenses = expenses._sum.amount ?? 0;
+    const netProfit = grossProfit - operatingExpenses;
+
+    res.json({ revenue, cogs, grossProfit, gpPct, operatingExpenses, netProfit, invoiceCount, dateFrom: from.toISOString().slice(0, 10), dateTo: to.toISOString().slice(0, 10) });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ─── ABC-D Classification ─────────────────────────────────────────────────────
+// A: top items by value covering 70% of total revenue
+// B: next 20%, C: next 9%, D: remainder / zero-sales items
+router.get("/purchases/abc", async (req, res) => {
+  try {
+    const { dateFrom, dateTo, branchId } = req.query as Record<string, string>;
+    if (!dateFrom) return res.status(400).json({ error: "dateFrom is required" });
+    const from = new Date(dateFrom + "T00:00:00");
+    const to = dateTo ? new Date(dateTo + "T23:59:59") : new Date();
+
+    const invWhere: any = { status: "POSTED", date: { gte: from, lte: to } };
+    if (branchId) invWhere.branchId = branchId;
+
+    const grouped = await prisma.invoiceItem.groupBy({
+      by: ["itemId"],
+      where: { invoice: invWhere },
+      _sum: { quantity: true, lineTotal: true },
+    });
+
+    const itemIds = grouped.map(g => g.itemId);
+    const items = await prisma.item.findMany({
+      where: { isInventoryItem: true },
+      include: { uom: { select: { code: true } }, category: { select: { name: true } } },
+      orderBy: { name: "asc" },
+    });
+
+    const salesMap = Object.fromEntries(grouped.map(g => [g.itemId, { qty: g._sum.quantity ?? 0, value: g._sum.lineTotal ?? 0 }]));
+    const totalValue = grouped.reduce((s, g) => s + (g._sum.lineTotal ?? 0), 0);
+
+    // Sort selling items by value desc
+    const selling = items.filter(i => salesMap[i.id]).map(i => ({ ...salesMap[i.id], item: { id: i.id, name: i.name, code: i.code, uom: i.uom, category: i.category } }));
+    selling.sort((a, b) => b.value - a.value);
+
+    // Assign A/B/C classes
+    let cumulative = 0;
+    const rows = selling.map((s) => {
+      cumulative += s.value;
+      const cumPct = totalValue > 0 ? (cumulative / totalValue) * 100 : 0;
+      const cls = cumPct <= 70 ? "A" : cumPct <= 90 ? "B" : "C";
+      const pct = totalValue > 0 ? (s.value / totalValue) * 100 : 0;
+      return { ...s, cls, pct, cumPct };
+    });
+
+    // D = items with no sales in period
+    const deadItems = items.filter(i => !salesMap[i.id]).map(i => ({
+      item: { id: i.id, name: i.name, code: i.code, uom: i.uom, category: i.category },
+      qty: 0, value: 0, cls: "D", pct: 0, cumPct: 100,
+    }));
+
+    res.json({ rows: [...rows, ...deadItems], totalValue, aCount: rows.filter(r => r.cls === "A").length, bCount: rows.filter(r => r.cls === "B").length, cCount: rows.filter(r => r.cls === "C").length, dCount: deadItems.length });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ─── Purchase Planner ─────────────────────────────────────────────────────────
+router.get("/purchases/planner", async (req, res) => {
+  try {
+    const { branchId, warehouseId, dateFrom } = req.query as Record<string, string>;
+    // 30-day consumption window for avg
+    const daysBack = 30;
+    const consumptionFrom = new Date(); consumptionFrom.setDate(consumptionFrom.getDate() - daysBack);
+
+    const [currentStock, consumption, items] = await Promise.all([
+      prisma.stockBatch.groupBy({
+        by: ["itemId"],
+        where: { quantity: { gt: 0 }, ...(warehouseId ? { warehouseId } : {}) },
+        _sum: { quantity: true },
+        _avg: { costPrice: true },
+      }),
+      prisma.invoiceItem.groupBy({
+        by: ["itemId"],
+        where: { invoice: { status: "POSTED", date: { gte: consumptionFrom }, ...(branchId ? { branchId } : {}) } },
+        _sum: { quantity: true },
+      }),
+      prisma.item.findMany({
+        where: { isInventoryItem: true, isActive: true },
+        include: {
+          uom: { select: { code: true } },
+          category: { select: { name: true } },
+          suppliers: { where: { isPreferred: true }, include: { businessPartner: { select: { name: true, code: true } } }, take: 1 },
+        },
+      }),
+    ]);
+
+    const stockMap = Object.fromEntries(currentStock.map(s => [s.itemId, { qty: s._sum.quantity ?? 0, avgCost: s._avg.costPrice ?? 0 }]));
+    const consumptionMap = Object.fromEntries(consumption.map(c => [c.itemId, c._sum.quantity ?? 0]));
+
+    const rows = items
+      .map(item => {
+        const stock = stockMap[item.id]?.qty ?? 0;
+        const sold30d = consumptionMap[item.id] ?? 0;
+        const dailyAvg = sold30d / daysBack;
+        const daysOfStock = dailyAvg > 0 ? Math.floor(stock / dailyAvg) : null;
+        const reorderQty = Math.max(0, (item.reorderLevel ?? 0) * 2 - stock);
+        const preferred = item.suppliers[0];
+        return {
+          item: { id: item.id, name: item.name, code: item.code, uom: item.uom, category: item.category },
+          currentStock: stock,
+          reorderLevel: item.reorderLevel,
+          sold30d,
+          dailyAvg,
+          daysOfStock,
+          suggestedQty: Math.ceil(reorderQty),
+          avgCost: stockMap[item.id]?.avgCost ?? 0,
+          preferredSupplier: preferred ? { name: preferred.businessPartner.name, code: preferred.businessPartner.code, lastCost: preferred.lastCost } : null,
+          needsReorder: stock <= (item.reorderLevel ?? 0),
+        };
+      })
+      .filter(r => r.needsReorder || r.suggestedQty > 0)
+      .sort((a, b) => (a.daysOfStock ?? 9999) - (b.daysOfStock ?? 9999));
+
+    res.json({ rows, asOf: new Date().toISOString(), daysBack });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ─── Profit & Loss ────────────────────────────────────────────────────────────
+router.get("/finance/pl", async (req, res) => {
+  try {
+    const { dateFrom, dateTo, branchId } = req.query as Record<string, string>;
+    if (!dateFrom) return res.status(400).json({ error: "dateFrom is required" });
+    const from = new Date(dateFrom + "T00:00:00");
+    const to = dateTo ? new Date(dateTo + "T23:59:59") : new Date();
+
+    const invWhere: any = { status: "POSTED", date: { gte: from, lte: to } };
+    if (branchId) invWhere.branchId = branchId;
+
+    const [invAgg, creditNotes, invoiceItems, expenses] = await Promise.all([
+      prisma.invoice.aggregate({ where: { ...invWhere, type: { not: "CREDIT_NOTE" } }, _sum: { total: true, discount: true, taxAmount: true } }),
+      prisma.invoice.aggregate({ where: { ...invWhere, type: "CREDIT_NOTE" }, _sum: { total: true } }),
+      prisma.invoiceItem.findMany({ where: { invoice: invWhere }, select: { itemId: true, quantity: true } }),
+      prisma.cashierEntry.groupBy({
+        by: ["type"],
+        where: { isReversal: false, isReversed: false, createdAt: { gte: from, lte: to }, ...(branchId ? { shift: { branchId } } : {}) },
+        _sum: { amount: true },
+      }),
+    ]);
+
+    const grossRevenue = invAgg._sum.total ?? 0;
+    const returns = creditNotes._sum.total ?? 0;
+    const netRevenue = grossRevenue - returns;
+    const discounts = invAgg._sum.discount ?? 0;
+
+    // COGS from InvoiceItems × avg batch cost
+    const itemQtyMap: Record<string, number> = {};
+    for (const ii of invoiceItems) itemQtyMap[ii.itemId] = (itemQtyMap[ii.itemId] ?? 0) + ii.quantity;
+    const itemIds = Object.keys(itemQtyMap);
+    const avgCosts = itemIds.length > 0 ? await prisma.stockBatch.groupBy({ by: ["itemId"], where: { itemId: { in: itemIds } }, _avg: { costPrice: true } }) : [];
+    const costMap = Object.fromEntries(avgCosts.map(a => [a.itemId, a._avg.costPrice ?? 0]));
+    const cogs = Object.entries(itemQtyMap).reduce((s, [id, qty]) => s + qty * (costMap[id] ?? 0), 0);
+
+    const grossProfit = netRevenue - cogs;
+    const gpPct = netRevenue > 0 ? (grossProfit / netRevenue) * 100 : 0;
+
+    const expenseMap = Object.fromEntries(expenses.map(e => [e.type, e._sum.amount ?? 0]));
+    const operatingExpenses = expenseMap["EXPENSE"] ?? 0;
+    const otherOut = expenseMap["PAYMENT_OUT"] ?? 0;
+    const totalExpenses = operatingExpenses + otherOut;
+
+    const netProfit = grossProfit - totalExpenses;
+    const purchaseValue = 0;
+
+    res.json({
+      grossRevenue, returns, netRevenue, discounts,
+      cogs, grossProfit, gpPct,
+      operatingExpenses, otherOut, totalExpenses,
+      netProfit, netProfitPct: netRevenue > 0 ? (netProfit / netRevenue) * 100 : 0,
+      purchaseValue,
+      dateFrom: from.toISOString().slice(0, 10), dateTo: to.toISOString().slice(0, 10),
+    });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ─── Branch Profitability ─────────────────────────────────────────────────────
+router.get("/finance/branch-profit", async (req, res) => {
+  try {
+    const { dateFrom, dateTo } = req.query as Record<string, string>;
+    if (!dateFrom) return res.status(400).json({ error: "dateFrom is required" });
+    const from = new Date(dateFrom + "T00:00:00");
+    const to = dateTo ? new Date(dateTo + "T23:59:59") : new Date();
+    const dateFilter = { gte: from, lte: to };
+
+    const [branches, invByBranch, creditsByBranch] = await Promise.all([
+      prisma.branch.findMany({ where: { isActive: true }, select: { id: true, name: true, code: true, isHQ: true } }),
+      prisma.invoice.groupBy({
+        by: ["branchId"],
+        where: { status: "POSTED", type: { not: "CREDIT_NOTE" }, date: dateFilter },
+        _sum: { total: true, paid: true, balance: true },
+        _count: { id: true },
+      }),
+      prisma.invoice.groupBy({
+        by: ["branchId"],
+        where: { status: "POSTED", type: "CREDIT_NOTE", date: dateFilter },
+        _sum: { total: true },
+      }),
+    ]);
+
+    const invMap = Object.fromEntries(invByBranch.map(b => [b.branchId, b]));
+    const creditMap = Object.fromEntries(creditsByBranch.map(b => [b.branchId, b._sum.total ?? 0]));
+
+    // Per-branch COGS
+    const branchItems = await prisma.invoiceItem.groupBy({
+      by: ["itemId"],
+      where: { invoice: { status: "POSTED", date: dateFilter } },
+      _sum: { quantity: true },
+    });
+    const allItemIds = branchItems.map(b => b.itemId);
+    const globalAvgCosts = allItemIds.length > 0
+      ? await prisma.stockBatch.groupBy({ by: ["itemId"], where: { itemId: { in: allItemIds } }, _avg: { costPrice: true } })
+      : [];
+    const globalCostMap = Object.fromEntries(globalAvgCosts.map(a => [a.itemId, a._avg.costPrice ?? 0]));
+
+    // Per-branch invoice items
+    const branchItemRows = await prisma.invoiceItem.groupBy({
+      by: ["itemId"],
+      where: { invoice: { status: "POSTED", date: dateFilter } },
+      _sum: { quantity: true },
+    });
+    // Note: Prisma groupBy can't group by multiple non-unique combinations easily without raw query
+    // We'll use a simplified approach: use global avg cost across branches
+    const globalCOGS = branchItemRows.reduce((s, r) => s + (r._sum.quantity ?? 0) * (globalCostMap[r.itemId] ?? 0), 0);
+    const globalRevenue = invByBranch.reduce((s, b) => s + (b._sum.total ?? 0), 0);
+    const cogsRatio = globalRevenue > 0 ? globalCOGS / globalRevenue : 0;
+
+    const rows = branches.map(branch => {
+      const inv = invMap[branch.id];
+      const revenue = inv?._sum?.total ?? 0;
+      const returns = creditMap[branch.id] ?? 0;
+      const netRevenue = revenue - returns;
+      const cogs = netRevenue * cogsRatio;
+      const grossProfit = netRevenue - cogs;
+      const invoiceCount = inv?._count?.id ?? 0;
+      return { branch, revenue, returns, netRevenue, cogs, grossProfit, gpPct: netRevenue > 0 ? (grossProfit / netRevenue) * 100 : 0, invoiceCount };
+    }).filter(r => r.revenue > 0);
+
+    res.json({ rows, dateFrom: from.toISOString().slice(0, 10), dateTo: to.toISOString().slice(0, 10) });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 export default router;

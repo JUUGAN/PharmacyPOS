@@ -37,6 +37,13 @@ import BatchDetails from "@/pages/reports/BatchDetails";
 import StockAudit from "@/pages/reports/StockAudit";
 import GeneralLedger from "@/pages/reports/GeneralLedger";
 import AssetRegister from "@/pages/reports/AssetRegister";
+import SalesTrend from "@/pages/reports/SalesTrend";
+import GrossProfit from "@/pages/reports/GrossProfit";
+import ItemwiseSales from "@/pages/reports/ItemwiseSales";
+import ABCClassification from "@/pages/reports/ABCClassification";
+import PurchasePlanner from "@/pages/reports/PurchasePlanner";
+import ProfitLoss from "@/pages/reports/ProfitLoss";
+import BranchProfitability from "@/pages/reports/BranchProfitability";
 import Settings from "@/pages/Settings";
 import DataImport from "@/pages/admin/DataImport";
 
@@ -98,6 +105,13 @@ export default function App() {
                     <Route path="reports/stock-audit" element={<StockAudit />} />
                     <Route path="reports/general-ledger" element={<GeneralLedger />} />
                     <Route path="reports/asset-register" element={<AssetRegister />} />
+                    <Route path="reports/sales-trend" element={<SalesTrend />} />
+                    <Route path="reports/gross-profit" element={<GrossProfit />} />
+                    <Route path="reports/itemwise" element={<ItemwiseSales />} />
+                    <Route path="reports/abc" element={<ABCClassification />} />
+                    <Route path="reports/purchase-planner" element={<PurchasePlanner />} />
+                    <Route path="reports/pl" element={<ProfitLoss />} />
+                    <Route path="reports/branch-profit" element={<BranchProfitability />} />
                     <Route path="settings" element={<Settings />} />
                     <Route path="admin/import" element={<DataImport />} />
                   </Routes>
