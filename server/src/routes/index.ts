@@ -38,7 +38,7 @@ router.get("/health", async (_req, res) => {
   const m = process.memoryUsage();
   const result: Record<string, any> = {
     status: "ok",
-    version: process.env.npm_package_version ?? "1.0.0",
+    version: (() => { try { return require("../../package.json").version; } catch { return "1.0.0"; } })(),
     uptime: Math.floor(process.uptime()),
     timestamp: new Date().toISOString(),
     memory: {
