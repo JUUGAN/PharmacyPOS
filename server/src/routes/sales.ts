@@ -169,6 +169,7 @@ router.get("/:id", async (req, res) => {
     include: {
       customer: true,
       branch: true,
+      user: { select: { id: true, name: true } },
       items: { include: { item: { include: { uom: true } }, uom: true } },
       payments: { include: { collectedBy: { select: { id: true, name: true } } } },
       baseInvoice: { select: { id: true, invoiceNo: true, type: true } },
@@ -302,6 +303,8 @@ router.post("/", async (req, res) => {
         }
       }
       let remaining = baseQty;
+      let firstBatch: { batchNo: string; expiryDate: Date | null } | null = null;
+      let firstBatchQty = 0;
       const batches = await tx.stockBatch.findMany({
         where: { itemId: line.itemId, quantity: { gt: 0 } },
         orderBy: { expiryDate: "asc" },
@@ -310,7 +313,14 @@ router.post("/", async (req, res) => {
         if (remaining <= 0) break;
         const take = Math.min(batch.quantity, remaining);
         await tx.stockBatch.update({ where: { id: batch.id }, data: { quantity: batch.quantity - take } });
+        if (!firstBatch) { firstBatch = batch; firstBatchQty = take; }
         remaining -= take;
+      }
+      if (firstBatch) {
+        await tx.invoiceItem.updateMany({
+          where: { invoiceId: inv.id, itemId: line.itemId },
+          data: { batchNo: firstBatch.batchNo, batchQty: firstBatchQty, expiryDate: firstBatch.expiryDate },
+        });
       }
       if (wh) {
         await tx.stockMovement.create({
@@ -340,7 +350,18 @@ router.post("/", async (req, res) => {
     }
   });
 
-  res.status(201).json(invoice);
+  // Re-fetch so the response includes batch data written by the FIFO updateMany
+  const freshInvoice = await prisma.invoice.findUniqueOrThrow({
+    where: { id: invoice.id },
+    include: {
+      customer: true,
+      branch: true,
+      user: { select: { id: true, name: true } },
+      items: { include: { item: { include: { uom: true } }, uom: true } },
+      payments: { include: { collectedBy: { select: { id: true, name: true } } } },
+    },
+  });
+  res.status(201).json(freshInvoice);
 });
 
 // ─── Record payment on existing invoice ──────────────────────────────────────

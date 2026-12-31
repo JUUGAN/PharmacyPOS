@@ -202,13 +202,14 @@ export function printSalesInvoiceA4(invoice: any, ps: PrintSettings): void {
         <div style="font-weight:500;">${it.item?.name ?? ""}</div>
         ${it.item?.genericName ? `<div style="font-size:10px;color:#64748b;">${it.item.genericName}</div>` : ""}
       </td>
-      <td style="padding:7px 8px;text-align:center;font-size:11px;border:1px solid #e2e8f0;">${it.item?.uom?.code ?? ""}</td>
+      <td style="padding:7px 8px;text-align:center;font-size:11px;border:1px solid #e2e8f0;">${it.uom?.code ?? it.item?.uom?.code ?? ""}</td>
       <td style="padding:7px 8px;text-align:right;border:1px solid #e2e8f0;">${it.quantity}</td>
       <td style="padding:7px 8px;text-align:right;border:1px solid #e2e8f0;">${fmtK(it.unitPrice)}</td>
       <td style="padding:7px 8px;text-align:right;border:1px solid #e2e8f0;">${(it.discount ?? 0) > 0 ? `${it.discount}%` : "0.00"}</td>
       <td style="padding:7px 8px;text-align:right;font-weight:600;border:1px solid #e2e8f0;">${fmtK(it.lineTotal ?? it.quantity * it.unitPrice)}</td>
       <td style="padding:7px 8px;font-family:monospace;font-size:11px;border:1px solid #e2e8f0;">${it.batchNo ?? "—"}</td>
       <td style="padding:7px 8px;text-align:right;font-size:11px;border:1px solid #e2e8f0;">${it.batchQty != null ? `${it.batchQty} pcs` : "—"}</td>
+      <td style="padding:7px 8px;font-size:11px;border:1px solid #e2e8f0;color:${it.expiryDate && new Date(it.expiryDate) < new Date() ? "#dc2626" : "#64748b"};">${it.expiryDate ? fmtDate(it.expiryDate) : "—"}</td>
     </tr>
   `).join("");
 
@@ -260,15 +261,17 @@ export function printSalesInvoiceA4(invoice: any, ps: PrintSettings): void {
         <th style="padding:8px;text-align:right;font-size:11px;border:1px solid #4a6fa5;">Amount</th>
         <th style="padding:8px;text-align:left;font-size:11px;border:1px solid #4a6fa5;">Batch</th>
         <th style="padding:8px;text-align:right;font-size:11px;border:1px solid #4a6fa5;">Batch Qty</th>
+        <th style="padding:8px;text-align:left;font-size:11px;border:1px solid #4a6fa5;">Expiry</th>
       </tr>
     </thead>
     <tbody style="background:#fff;">
-      ${itemRows || `<tr><td colspan="9" style="padding:18px;text-align:center;color:#94a3b8;">No items</td></tr>`}
+      ${itemRows || `<tr><td colspan="10" style="padding:18px;text-align:center;color:#94a3b8;">No items</td></tr>`}
     </tbody>
   </table>
   ${totalsBlock(totals)}
   ${paymentsHtml}
   ${invoice.notes ? `<div style="margin-top:14px;padding:10px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;font-size:12px;color:#78350f;">Notes: ${invoice.notes}</div>` : ""}
+  ${invoice.user?.name ? `<div style="margin-top:10px;font-size:11px;color:#374151;">Served By: <strong>${invoice.user.name}</strong></div>` : ""}
   ${signaturesRow(["Authorized Signature", "Cashier / Served By", "Received By / Date"])}
   ${printFooter(ps, "Thank you for choosing " + (ps.pharmacyName || "our pharmacy") + ". Please keep this receipt for your records.")}
 </div>
@@ -341,6 +344,7 @@ export function printSalesInvoiceThermal(invoice: any, ps: PrintSettings): void 
   <div class="sep2"></div>
   ${payments.map((p: any) => `<div class="row"><span>${p.method}${p.mpesaRef ? " " + p.mpesaRef : ""}</span><span>${fmtN(p.amount)}</span></div>`).join("")}
   ${change > 0 ? `<div class="row b"><span>CHANGE</span><span>${fmtN(change)}</span></div>` : ""}
+  ${invoice.user?.name ? `<div class="sep"></div><div class="row sm"><span>Served By</span><span class="b">${invoice.user.name}</span></div>` : ""}
   ${ps.tillNo ? `<div class="sep"></div><div class="c b">Till No: ${ps.tillNo}</div>` : ""}
   ${ps.paybillNo ? `<div class="c sm">Pay Bill: ${ps.paybillNo}</div>` : ""}
   <div class="sep"></div>
@@ -439,6 +443,7 @@ export function printSupplierInvoiceA4(si: any, ps: PrintSettings): void {
       <td style="padding:9px 10px;text-align:right;color:${(it.discount ?? 0) > 0 ? "#f59e0b" : "#94a3b8"};">${(it.discount ?? 0) > 0 ? `${it.discount}%` : "—"}</td>
       <td style="padding:9px 10px;text-align:right;font-weight:600;">${fmtK(it.amount ?? it.quantity * it.unitCost)}</td>
       <td style="padding:9px 10px;font-family:monospace;font-size:11px;color:#64748b;">${it.batchNo ?? "—"}</td>
+      <td style="padding:9px 10px;font-size:11px;color:#64748b;">${it.batchQty != null ? `${it.batchQty} pcs` : "—"}</td>
       <td style="padding:9px 10px;font-size:11px;color:${it.expiryDate && new Date(it.expiryDate) < new Date() ? "#dc2626" : "#64748b"};">${it.expiryDate ? fmtDate(it.expiryDate) : "—"}</td>
     </tr>
   `).join("");
@@ -471,10 +476,11 @@ export function printSupplierInvoiceA4(si: any, ps: PrintSettings): void {
         <th style="padding:10px;text-align:right;font-size:11px;">Disc</th>
         <th style="padding:10px;text-align:right;font-size:11px;">Amount</th>
         <th style="padding:10px;text-align:left;font-size:11px;">Batch No</th>
+        <th style="padding:10px;text-align:right;font-size:11px;">Batch Qty</th>
         <th style="padding:10px;text-align:left;font-size:11px;">Expiry</th>
       </tr>
     </thead>
-    <tbody>${itemRows || `<tr><td colspan="9" style="padding:18px;text-align:center;color:#94a3b8;">No items</td></tr>`}</tbody>
+    <tbody>${itemRows || `<tr><td colspan="10" style="padding:18px;text-align:center;color:#94a3b8;">No items</td></tr>`}</tbody>
   </table>
   ${totalsBlock(totals)}
   ${si.notes ? `<div style="margin-top:14px;padding:10px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;font-size:12px;color:#78350f;">📝 Notes: ${si.notes}</div>` : ""}
@@ -506,6 +512,7 @@ export function printARCreditMemoA4(memo: any, ps: PrintSettings): void {
       <td style="padding:9px 10px;text-align:right;">${fmtK(it.unitPrice)}</td>
       <td style="padding:9px 10px;text-align:right;font-weight:600;">${fmtK(it.lineTotal ?? it.quantity * it.unitPrice)}</td>
       <td style="padding:9px 10px;font-family:monospace;font-size:11px;color:#64748b;">${it.batchNo ?? "—"}</td>
+      <td style="padding:9px 10px;font-size:11px;color:#64748b;">${it.batchQty != null ? `${it.batchQty} pcs` : "—"}</td>
       <td style="padding:9px 10px;font-size:11px;color:${it.expiryDate && new Date(it.expiryDate) < new Date() ? "#dc2626" : "#64748b"};">${it.expiryDate ? fmtDate(it.expiryDate) : "—"}</td>
     </tr>
   `).join("");
@@ -534,11 +541,12 @@ export function printARCreditMemoA4(memo: any, ps: PrintSettings): void {
         <th style="padding:10px;text-align:right;font-size:11px;">Unit Price</th>
         <th style="padding:10px;text-align:right;font-size:11px;">Amount</th>
         <th style="padding:10px;text-align:left;font-size:11px;">Batch No</th>
+        <th style="padding:10px;text-align:right;font-size:11px;">Batch Qty</th>
         <th style="padding:10px;text-align:left;font-size:11px;">Expiry</th>
       </tr>
     </thead>
     <tbody style="background:#fff;">
-      ${itemRows || `<tr><td colspan="9" style="padding:18px;text-align:center;color:#94a3b8;">No items</td></tr>`}
+      ${itemRows || `<tr><td colspan="10" style="padding:18px;text-align:center;color:#94a3b8;">No items</td></tr>`}
     </tbody>
   </table>
   ${totalsBlock([{ label: "TOTAL CREDIT", value: fmtK(Math.abs(memo.total ?? 0)), bold: true, color: "#dc2626" }])}
@@ -570,6 +578,7 @@ export function printAPCreditMemoA4(memo: any, ps: PrintSettings): void {
       <td style="padding:9px 10px;text-align:right;">${fmtK(it.unitCost ?? it.amount / it.quantity)}</td>
       <td style="padding:9px 10px;text-align:right;font-weight:600;">${fmtK(Math.abs(it.amount ?? it.quantity * it.unitCost))}</td>
       <td style="padding:9px 10px;font-family:monospace;font-size:11px;color:#64748b;">${it.batchNo ?? "—"}</td>
+      <td style="padding:9px 10px;font-size:11px;color:#64748b;">${it.batchQty != null ? `${it.batchQty} pcs` : "—"}</td>
       <td style="padding:9px 10px;font-size:11px;color:${it.expiryDate && new Date(it.expiryDate) < new Date() ? "#dc2626" : "#64748b"};">${it.expiryDate ? fmtDate(it.expiryDate) : "—"}</td>
     </tr>
   `).join("");
@@ -596,10 +605,11 @@ export function printAPCreditMemoA4(memo: any, ps: PrintSettings): void {
         <th style="padding:10px;text-align:right;font-size:11px;">Unit Cost</th>
         <th style="padding:10px;text-align:right;font-size:11px;">Amount</th>
         <th style="padding:10px;text-align:left;font-size:11px;">Batch No</th>
+        <th style="padding:10px;text-align:right;font-size:11px;">Batch Qty</th>
         <th style="padding:10px;text-align:left;font-size:11px;">Expiry</th>
       </tr>
     </thead>
-    <tbody>${itemRows || `<tr><td colspan="8" style="padding:18px;text-align:center;color:#94a3b8;">No items</td></tr>`}</tbody>
+    <tbody>${itemRows || `<tr><td colspan="9" style="padding:18px;text-align:center;color:#94a3b8;">No items</td></tr>`}</tbody>
   </table>
   ${totalsBlock([{ label: "TOTAL CREDIT", value: fmtK(Math.abs(memo.total ?? 0)), bold: true, color: "#dc2626" }])}
   ${memo.notes ? `<div style="margin-top:14px;padding:10px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;font-size:12px;color:#78350f;">📝 Reason: ${memo.notes}</div>` : ""}

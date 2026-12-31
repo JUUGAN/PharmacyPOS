@@ -620,7 +620,9 @@ model InvoiceItem {
   taxRate   Float   @default(0)
   taxAmount Float   @default(0)
   lineTotal Float
-  batchNo   String?
+  batchNo    String?
+  batchQty   Float?
+  expiryDate DateTime?
 }
 
 // PaymentMethod: CASH | MPESA | INSURANCE | CREDIT | CHEQUE | CARD
