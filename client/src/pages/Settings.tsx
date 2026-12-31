@@ -169,6 +169,51 @@ function InventorySettings({ onSave }: { onSave: (vals: Record<string, string>) 
   );
 }
 
+function SystemInfoTab({ user }: { user: any }) {
+  const { data: health } = useQuery({
+    queryKey: ["health"],
+    queryFn: () => api.get("/health").then(r => r.data).catch(() => null),
+    staleTime: 30_000,
+  });
+  const { data: settings = [] } = useQuery<{ key: string; value: string }[]>({
+    queryKey: ["settings"],
+    queryFn: () => api.get("/settings").then(r => r.data).catch(() => []),
+  });
+  const currency = (settings as any[]).find((s: any) => s.key === "currency")?.value ?? "KES";
+  const vat      = (settings as any[]).find((s: any) => s.key === "defaultVat")?.value ?? "16";
+  const dbStatus = health?.checks?.database ?? "–";
+  const dbLabel  = dbStatus === "ok" ? "PostgreSQL" : dbStatus === "error" ? "PostgreSQL (error)" : "–";
+  const Row = ({ label, value }: { label: string; value: string }) => (
+    <div className="flex justify-between">
+      <span>{label}</span>
+      <span>{value}</span>
+    </div>
+  );
+  return (
+    <Card>
+      <CardHeader><CardTitle className="text-sm">System Info</CardTitle></CardHeader>
+      <CardContent className="text-sm space-y-2 text-gray-500">
+        <Row label="Version"      value={health?.version ?? "–"} />
+        <Row label="Database"     value={dbLabel} />
+        <Row label="DB status"    value={dbStatus} />
+        <Row label="Currency"     value={currency} />
+        <Row label="Default VAT"  value={`${vat}%`} />
+        <Row label="Uptime"       value={health?.uptime != null ? `${Math.floor(health.uptime / 60)}m` : "–"} />
+        {health?.checks?.etrPending != null && (
+          <Row label="eTIMS pending" value={String(health.checks.etrPending)} />
+        )}
+        {health?.checks?.mpesaPending != null && (
+          <Row label="M-Pesa pending (24h)" value={String(health.checks.mpesaPending)} />
+        )}
+        <div className="flex justify-between">
+          <span>Logged in as</span>
+          <span>{user?.name} <span className="text-xs text-gray-400">({user?.role})</span></span>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function Settings() {
   const qc = useQueryClient();
   const user = useAuthStore(s => s.user);
@@ -285,20 +330,7 @@ export default function Settings() {
 
       {tab === "users" && <UsersSettings />}
 
-      {tab === "system" && (
-        <Card>
-          <CardHeader><CardTitle className="text-sm">System Info</CardTitle></CardHeader>
-          <CardContent className="text-sm space-y-2 text-gray-500">
-            <div className="flex justify-between"><span>Version</span><span>1.2.0</span></div>
-            <div className="flex justify-between"><span>Database</span><span>SQLite (local file)</span></div>
-            <div className="flex justify-between"><span>Currency</span><span>KES</span></div>
-            <div className="flex justify-between"><span>Default VAT</span><span>16%</span></div>
-            <div className="flex justify-between"><span>Logged in as</span>
-              <span>{user?.name} <span className="text-xs text-gray-400">({user?.role})</span></span>
-            </div>
-          </CardContent>
-        </Card>
-      )}
+      {tab === "system" && <SystemInfoTab user={user} />}
     </div>
   );
 }
