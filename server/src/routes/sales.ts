@@ -3,7 +3,6 @@ import { z } from "zod";
 import prisma from "../lib/prisma";
 import { logAudit } from "../lib/audit";
 import { requireRole } from "../middleware/authenticate";
-import { submitToTIMS } from "../services/etr.service";
 
 const router = Router();
 
@@ -44,6 +43,9 @@ const InvoiceSchema = z.object({
     insuranceId: z.string().optional(),
     claimNo: z.string().optional(),
     memberNo: z.string().optional(),
+    policyNo: z.string().optional(),
+    bankRef: z.string().optional(),
+    notes: z.string().optional(),
   })).optional(),
 });
 
@@ -352,9 +354,11 @@ router.post("/", async (req, res) => {
             amount: p.amount,
             mpesaRef: p.mpesaRef,
             chequeNo: p.chequeNo,
+            bankRef: p.bankRef,
             insuranceId: p.insuranceId,
             claimNo: p.claimNo,
-            memberNo: (p as any).memberNo,
+            memberNo: p.memberNo,
+            policyNo: p.policyNo,
             collectedById: userId ?? null,
           })),
         });
@@ -457,24 +461,14 @@ router.post("/", async (req, res) => {
     }
   }
 
-  // Fire-and-forget ETR/TIMS submission — only for posted invoices
-  if (!isSave) setImmediate(async () => {
-    try {
-      const full = await prisma.invoice.findUnique({ where: { id: invoice.id }, include: { items: { include: { item: true } } } });
-      if (!full) return;
-      await prisma.etrSubmission.create({ data: { invoiceId: invoice.id, status: "PENDING" } });
-      const result = await submitToTIMS(full as any);
-      if (result) {
-        await prisma.etrSubmission.update({ where: { invoiceId: invoice.id }, data: { status: "SUCCESS", controlNo: result.controlNo, qrCode: result.qrCode } });
-      }
-    } catch (err: any) {
-      await prisma.etrSubmission.upsert({
-        where: { invoiceId: invoice.id },
-        create: { invoiceId: invoice.id, status: "FAILED", errorMsg: err.message },
-        update: { status: "FAILED", errorMsg: err.message },
-      });
-    }
-  });
+  // Write ETR outbox record synchronously (PENDING) — background worker submits to KRA eTIMS
+  if (!isSave) {
+    prisma.etrSubmission.upsert({
+      where:  { invoiceId: invoice.id },
+      create: { invoiceId: invoice.id, status: "PENDING" },
+      update: { status: "PENDING", errorMsg: null },
+    }).catch(e => console.warn("[ETR] Outbox write failed:", e.message));
+  }
 
   // Re-fetch so the response includes batch data written by the FIFO updateMany
   const freshInvoice = await prisma.invoice.findUniqueOrThrow({
@@ -500,6 +494,8 @@ router.post("/:id/payment", async (req, res) => {
     insuranceId: z.string().optional(),
     claimNo: z.string().optional(),
     memberNo: z.string().optional(),
+    policyNo: z.string().optional(),
+    bankRef: z.string().optional(),
     notes: z.string().optional(),
   });
   const body = schema.parse(req.body);
@@ -519,9 +515,11 @@ router.post("/:id/payment", async (req, res) => {
       amount: body.amount,
       mpesaRef: body.mpesaRef,
       chequeNo: body.chequeNo,
+      bankRef: body.bankRef,
       insuranceId: body.insuranceId,
       claimNo: body.claimNo,
       memberNo: body.memberNo,
+      policyNo: body.policyNo,
       notes: body.notes,
     },
   });

@@ -708,6 +708,7 @@ model Payment {
   insuranceId     String?
   claimNo         String?
   memberNo        String?
+  policyNo        String?
   notes           String?
   date            DateTime            @default(now())
   createdAt       DateTime            @default(now())
@@ -718,15 +719,17 @@ model Payment {
 // ─── KRA ETR / TIMS ──────────────────────────────────────────────────────────
 
 model EtrSubmission {
-  id          String   @id @default(cuid())
-  invoiceId   String   @unique
-  invoice     Invoice  @relation(fields: [invoiceId], references: [id])
-  status      String   @default("PENDING")
-  controlNo   String?
-  qrCode      String?
-  submittedAt DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  errorMsg    String?
+  id            String    @id @default(cuid())
+  invoiceId     String    @unique
+  invoice       Invoice   @relation(fields: [invoiceId], references: [id])
+  status        String    @default("PENDING")
+  controlNo     String?
+  qrCode        String?
+  submittedAt   DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  errorMsg      String?
+  retryCount    Int       @default(0)
+  lastAttemptAt DateTime?
 }
 
 // ─── QUOTATIONS ──────────────────────────────────────────────────────────────

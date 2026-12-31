@@ -10,6 +10,7 @@ import morgan from "morgan";
 import { errorHandler } from "./middleware/errorHandler";
 import routes from "./routes";
 import prisma from "./lib/prisma";
+import { submitToTIMS } from "./services/etr.service";
 
 const app = express();
 const PORT = parseInt(process.env.PORT || "3001");
@@ -31,6 +32,36 @@ if (isProd) {
 }
 
 app.use(errorHandler);
+
+// Background eTIMS outbox processor — retries PENDING/FAILED submissions every 5 minutes
+setInterval(async () => {
+  try {
+    const pending = await prisma.etrSubmission.findMany({
+      where: { status: { in: ["PENDING", "FAILED"] }, controlNo: null, retryCount: { lt: 10 } },
+      include: { invoice: { include: { items: { include: { item: true } } } } },
+      take: 20,
+      orderBy: { retryCount: "asc" },
+    });
+    for (const sub of pending) {
+      try {
+        const result = await submitToTIMS(sub.invoice as any);
+        if (result) {
+          await prisma.etrSubmission.update({
+            where: { invoiceId: sub.invoiceId },
+            data: { status: "SUCCESS", controlNo: result.controlNo, qrCode: result.qrCode, retryCount: { increment: 1 }, lastAttemptAt: new Date() },
+          });
+        }
+      } catch (err: any) {
+        await prisma.etrSubmission.update({
+          where: { invoiceId: sub.invoiceId },
+          data: { status: "FAILED", errorMsg: err.message, retryCount: { increment: 1 }, lastAttemptAt: new Date() },
+        });
+      }
+    }
+  } catch (err: any) {
+    console.warn("[ETR] Background retry error:", err.message);
+  }
+}, 5 * 60 * 1000);
 
 app.listen(PORT, "0.0.0.0", () => {
   // Refuse to run without a secure JWT secret

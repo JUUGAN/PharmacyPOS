@@ -797,4 +797,113 @@ router.get("/finance/branch-profit", async (req, res) => {
   }
 });
 
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+// ─── VAT / Tax Summary ────────────────────────────────────────────────────────
+router.get("/sales/vat-summary", async (req, res) => {
+  try {
+    const { dateFrom, dateTo, branchId } = req.query as Record<string, string>;
+    if (!dateFrom) return res.status(400).json({ error: "dateFrom is required" });
+    const from = new Date(dateFrom + "T00:00:00");
+    const to = dateTo ? new Date(dateTo + "T23:59:59") : new Date();
+
+    const invWhere: any = { status: "POSTED", date: { gte: from, lte: to }, type: { not: "CREDIT_NOTE" } };
+    if (branchId) invWhere.branchId = branchId;
+
+    const lines = await prisma.invoiceItem.groupBy({
+      by: ["taxRate"],
+      where: { invoice: invWhere },
+      _sum: { lineTotal: true, taxAmount: true },
+      _count: { id: true },
+    });
+
+    const rows = lines.map(l => ({
+      taxRate: l.taxRate,
+      taxableAmount: r2((l._sum.lineTotal ?? 0) - (l._sum.taxAmount ?? 0)),
+      taxAmount: r2(l._sum.taxAmount ?? 0),
+      grossAmount: r2(l._sum.lineTotal ?? 0),
+      lineCount: l._count.id,
+    })).sort((a, b) => a.taxRate - b.taxRate);
+
+    const totals = rows.reduce(
+      (s, r) => ({
+        taxableAmount: r2(s.taxableAmount + r.taxableAmount),
+        taxAmount: r2(s.taxAmount + r.taxAmount),
+        grossAmount: r2(s.grossAmount + r.grossAmount),
+      }),
+      { taxableAmount: 0, taxAmount: 0, grossAmount: 0 },
+    );
+
+    res.json({ rows, totals, dateFrom: from.toISOString().slice(0, 10), dateTo: to.toISOString().slice(0, 10) });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ─── Payment Methods Reconciliation ──────────────────────────────────────────
+router.get("/sales/payment-methods", async (req, res) => {
+  try {
+    const { dateFrom, dateTo, branchId } = req.query as Record<string, string>;
+    if (!dateFrom) return res.status(400).json({ error: "dateFrom is required" });
+    const from = new Date(dateFrom + "T00:00:00");
+    const to = dateTo ? new Date(dateTo + "T23:59:59") : new Date();
+
+    const where: any = { date: { gte: from, lte: to } };
+    if (branchId) where.invoice = { branchId };
+
+    const grouped = await prisma.payment.groupBy({
+      by: ["method"],
+      where,
+      _sum: { amount: true },
+      _count: { id: true },
+    });
+
+    const rows = grouped.map(p => ({
+      method: p.method,
+      total: r2(p._sum.amount ?? 0),
+      count: p._count.id,
+    })).sort((a, b) => b.total - a.total);
+
+    const grandTotal = r2(rows.reduce((s, r) => s + r.total, 0));
+    res.json({ rows, grandTotal, dateFrom: from.toISOString().slice(0, 10), dateTo: to.toISOString().slice(0, 10) });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ─── Management Audit Log ─────────────────────────────────────────────────────
+// Returns immutable AuditLog entries for management-level actions.
+router.get("/audit/management-log", async (req, res) => {
+  try {
+    const { dateFrom, dateTo, action, branchId, userId, limit = "200" } = req.query as Record<string, string>;
+    if (!dateFrom) return res.status(400).json({ error: "dateFrom is required" });
+
+    const MANAGEMENT_ACTIONS = [
+      "VOID_INVOICE", "CREATE_CREDIT_NOTE", "CLOSE_SHIFT",
+      "DISPATCH_TRANSFER", "RECEIVE_TRANSFER", "CANCEL_TRANSFER",
+      "POST_PRESCRIPTION", "QUARANTINE_BATCH", "CONTROLLED_DRUG_DISPENSED",
+    ];
+
+    const where: any = {
+      createdAt: {
+        gte: new Date(dateFrom + "T00:00:00"),
+        lte: dateTo ? new Date(dateTo + "T23:59:59") : new Date(),
+      },
+      action: action ? action : { in: MANAGEMENT_ACTIONS },
+    };
+    if (branchId) where.branchId = branchId;
+    if (userId) where.userId = userId;
+
+    const logs = await prisma.auditLog.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      take: Math.min(parseInt(limit) || 200, 1000),
+    });
+
+    res.json({ logs, count: logs.length });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 export default router;
