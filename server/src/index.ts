@@ -1,5 +1,6 @@
 import dotenv from "dotenv";
 import path from "path";
+import fs from "fs";
 // Load .env from project root regardless of where the server is started from
 dotenv.config({ path: path.join(__dirname, "..", "..", ".env") });
 import "express-async-errors";
@@ -23,11 +24,24 @@ if (!isProd) app.use(morgan("dev"));
 
 app.use("/api", routes);
 
-if (isProd) {
-  const clientDist = path.join(__dirname, "../../client/dist");
+// Serve the React build whenever it exists (production) or when explicitly built in dev.
+// In development without a build, open http://localhost:5173 (Vite) instead.
+const clientDist = path.join(__dirname, "../../client/dist");
+if (fs.existsSync(clientDist)) {
   app.use(express.static(clientDist));
   app.get("*", (_req, res) => {
     res.sendFile(path.join(clientDist, "index.html"));
+  });
+} else if (!isProd) {
+  app.get("/", (_req, res) => {
+    res.send(
+      '<html><body style="font-family:sans-serif;padding:2rem">' +
+      "<h2>MediFlow API is running</h2>" +
+      "<p>Frontend not built yet. Run <code>npm run build</code> inside <strong>client/</strong>, " +
+      'or open <a href="http://localhost:5173">http://localhost:5173</a> for the Vite dev server.</p>' +
+      '<p>API: <a href="/api/health">/api/health</a></p>' +
+      "</body></html>"
+    );
   });
 }
 
