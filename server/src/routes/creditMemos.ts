@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import prisma from "../lib/prisma";
+import { logAudit } from "../lib/audit";
 
 const router = Router();
 
@@ -38,18 +39,20 @@ const APCreditMemoSchema = z.object({
   })).min(1),
 });
 
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
 function calcLines(items: { quantity: number; unitPrice?: number; unitCost?: number; discount?: number; taxRate?: number }[]) {
   let subTotal = 0, discount = 0, taxAmount = 0;
   const lines = items.map(i => {
-    const price = i.unitPrice ?? i.unitCost ?? 0;
-    const gross = i.quantity * price;
-    const discAmt = gross * ((i.discount ?? 0) / 100);
-    const taxable = gross - discAmt;
-    const tax = taxable * ((i.taxRate ?? 0) / 100);
+    const price   = i.unitPrice ?? i.unitCost ?? 0;
+    const gross   = r2(i.quantity * price);
+    const discAmt = r2(gross * ((i.discount ?? 0) / 100));
+    const taxable = r2(gross - discAmt);
+    const tax     = r2(taxable * ((i.taxRate ?? 0) / 100));
     subTotal += gross; discount += discAmt; taxAmount += tax;
-    return { ...i, taxAmount: tax, lineTotal: taxable + tax, discountAmt: discAmt };
+    return { ...i, taxAmount: r2(tax), lineTotal: r2(taxable + tax), discountAmt: r2(discAmt) };
   });
-  return { lines, subTotal, discount, taxAmount, total: Math.max(0, subTotal - discount + taxAmount) };
+  return { lines, subTotal: r2(subTotal), discount: r2(discount), taxAmount: r2(taxAmount), total: r2(Math.max(0, subTotal - discount + taxAmount)) };
 }
 
 // ─── A/R Credit Memos ────────────────────────────────────────────────────────
@@ -74,11 +77,18 @@ router.post("/ar", async (req, res) => {
     res.status(400).json({ error: "A reason/notes is required for manual credit memos without a base document" });
     return;
   }
-  const baseInv = data.baseInvoiceId ? await prisma.invoice.findUniqueOrThrow({ where: { id: data.baseInvoiceId } }) : null;
+  const baseInv = data.baseInvoiceId
+    ? await prisma.invoice.findUniqueOrThrow({ where: { id: data.baseInvoiceId } })
+    : null;
+
+  if (baseInv && baseInv.status === "VOID") {
+    res.status(400).json({ error: "Cannot issue a credit note against a voided invoice" });
+    return;
+  }
 
   const { lines, subTotal, discount, taxAmount, total } = calcLines(data.items as any);
-  const count = await prisma.invoice.count();
-  const invoiceNo = `CM-${String(count + 1).padStart(7, "0")}`;
+  const [{ nextval: cmSeq }] = await prisma.$queryRaw<[{ nextval: bigint }]>`SELECT nextval('credit_note_seq')`;
+  const invoiceNo = `CM-${String(Number(cmSeq)).padStart(7, "0")}`;
 
   const memo = await prisma.$transaction(async tx => {
     const cm = await tx.invoice.create({
@@ -102,30 +112,45 @@ router.post("/ar", async (req, res) => {
         },
       },
     });
-    // Return stock (add back to batches using FEFO)
+
+    // Apply credit to the base invoice's outstanding balance
+    if (baseInv) {
+      const creditApplied = r2(Math.min(total, baseInv.balance));
+      if (creditApplied > 0) {
+        const newPaid    = r2(baseInv.paid + creditApplied);
+        const newBalance = r2(Math.max(0, baseInv.total - newPaid));
+        const payStatus  = newBalance <= 0.001 ? "PAID" : newPaid > 0.001 ? "PARTIAL" : baseInv.paymentStatus;
+        await tx.invoice.update({
+          where: { id: baseInv.id },
+          data: { paid: newPaid, balance: newBalance, paymentStatus: payStatus },
+        });
+      }
+    }
+
+    // Return stock (add back to batches)
+    const wh = await tx.warehouse.findFirst({ where: { branchId: data.branchId, isDefault: true } });
     for (const line of lines) {
       const itemMeta = await tx.item.findUnique({ where: { id: (line as any).itemId }, select: { isInventoryItem: true } });
-      if (itemMeta?.isInventoryItem === false) continue;
-      const wh = await tx.warehouse.findFirst({ where: { branchId: data.branchId, isDefault: true } });
-      if (!wh) continue;
-      // Add back to the specific batch if known, otherwise add to a generic return batch
+      if (itemMeta?.isInventoryItem === false || !wh) continue;
       const batchNo = (line as any).batchNo;
-      const factor = (line as any).uomFactor ?? 1;
-      const baseQty = line.quantity * factor;
+      const baseQty = r2(line.quantity * ((line as any).uomFactor ?? 1));
       if (batchNo) {
         const existing = await tx.stockBatch.findFirst({ where: { itemId: (line as any).itemId, batchNo, warehouseId: wh.id } });
         if (existing) {
-          await tx.stockBatch.update({ where: { id: existing.id }, data: { quantity: existing.quantity + baseQty } });
+          await tx.stockBatch.update({ where: { id: existing.id }, data: { quantity: r2(existing.quantity + baseQty) } });
         } else {
           await tx.stockBatch.create({ data: { batchNo, itemId: (line as any).itemId, warehouseId: wh.id, quantity: baseQty, costPrice: 0 } });
         }
       }
       await tx.stockMovement.create({
-        data: { type: "RETURN", itemId: (line as any).itemId, warehouseId: wh.id, quantity: baseQty, reference: invoiceNo, userId, batchNo },
+        data: { type: "RETURN", itemId: (line as any).itemId, warehouseId: wh.id, quantity: baseQty, reference: invoiceNo, userId, batchNo: batchNo ?? null },
       });
     }
     return cm;
   });
+
+  void logAudit(userId, "CREATE_CREDIT_NOTE", "Invoice", memo.id,
+    { invoiceNo, baseInvoiceNo: baseInv?.invoiceNo, total: -total }, data.branchId);
   res.status(201).json(memo);
 });
 
@@ -152,8 +177,8 @@ router.post("/ap", async (req, res) => {
   const userId = (req as any).user?.userId;
 
   const { lines, subTotal, discount, taxAmount, total } = calcLines(data.items.map(i => ({ ...i, unitPrice: i.unitCost })));
-  const count = await prisma.supplierInvoice.count();
-  const invoiceNo = `APCM-${String(count + 1).padStart(6, "0")}`;
+  const [{ nextval: apSeq }] = await prisma.$queryRaw<[{ nextval: bigint }]>`SELECT nextval('ap_credit_note_seq')`;
+  const invoiceNo = `APCM-${String(Number(apSeq)).padStart(6, "0")}`;
 
   const memo = await prisma.$transaction(async tx => {
     const cm = await tx.supplierInvoice.create({
@@ -198,6 +223,8 @@ router.post("/ap", async (req, res) => {
     }
     return cm;
   });
+  void logAudit(userId, "CREATE_AP_CREDIT_NOTE", "SupplierInvoice", memo.id,
+    { invoiceNo, baseSIId: data.baseSIId, total: -total }, data.branchId);
   res.status(201).json(memo);
 });
 

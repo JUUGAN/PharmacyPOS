@@ -748,6 +748,25 @@ model QuotationLine {
   createdAt   DateTime      @default(now())
 }
 
+// ─── AUDIT LOG ───────────────────────────────────────────────────────────────
+
+// Immutable record of every significant state change.
+// Written fire-and-forget after each critical action; never hard-deleted.
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String   // e.g. VOID_INVOICE, CREATE_CREDIT_NOTE, CLOSE_SHIFT
+  entityType String   // e.g. Invoice, CashierShift
+  entityId   String?
+  details    Json?
+  branchId   String?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([userId])
+  @@index([createdAt])
+}
+
 // ─── TILLS / REGISTERS ───────────────────────────────────────────────────────
 
 // A till is a physical POS terminal or cash drawer in a branch.

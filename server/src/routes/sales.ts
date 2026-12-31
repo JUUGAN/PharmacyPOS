@@ -1,6 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
 import prisma from "../lib/prisma";
+import { logAudit } from "../lib/audit";
+import { requireRole } from "../middleware/authenticate";
 import { submitToTIMS } from "../services/etr.service";
 
 const router = Router();
@@ -43,28 +45,41 @@ const InvoiceSchema = z.object({
   })).optional(),
 });
 
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
 function calcTotals(items: { itemId: string; uomId?: string; uomFactor?: number; quantity: number; unitPrice: number; discount?: number; taxRate?: number; batchNo?: string }[], invoiceDiscount = 0) {
   let subTotal = 0, taxAmount = 0, discount = 0;
   const lines = items.map(i => {
-    const gross = i.quantity * i.unitPrice;
-    const discAmt = gross * ((i.discount ?? 0) / 100);
-    const taxable = gross - discAmt;
-    const tax = taxable * ((i.taxRate ?? 0) / 100);
-    const lineTotal = taxable + tax;
-    subTotal += gross;
-    discount += discAmt;
+    const gross     = r2(i.quantity * i.unitPrice);
+    const discAmt   = r2(gross * ((i.discount ?? 0) / 100));
+    const taxable   = r2(gross - discAmt);
+    const tax       = r2(taxable * ((i.taxRate ?? 0) / 100));
+    const lineTotal = r2(taxable + tax);
+    subTotal  += gross;
+    discount  += discAmt;
     taxAmount += tax;
-    return { ...i, taxAmount: tax, lineTotal, discountAmt: discAmt };
+    return { ...i, taxAmount: r2(tax), lineTotal, discountAmt: r2(discAmt) };
   });
-  const total = subTotal - discount + taxAmount - invoiceDiscount;
-  return { lines, subTotal, discount, taxAmount, total: Math.max(0, total), invoiceDiscount };
+  subTotal  = r2(subTotal);
+  discount  = r2(discount);
+  taxAmount = r2(taxAmount);
+  const total = r2(Math.max(0, subTotal - discount + taxAmount - invoiceDiscount));
+  return { lines, subTotal, discount, taxAmount, total, invoiceDiscount: r2(invoiceDiscount) };
+}
+
+// For CASHIER/PHARMACIST: forces their own branch; MANAGER+ can query any
+function getBranchScope(req: any): { branchId?: string } {
+  const user = req.user;
+  if (["CASHIER", "PHARMACIST"].includes(user?.role) && user?.branchId) return { branchId: user.branchId };
+  const { branchId } = req.query as Record<string, string>;
+  return branchId ? { branchId } : {};
 }
 
 router.get("/", async (req, res) => {
-  const { branchId, date, dateFrom, dateTo, status, search, customerId, type, page = "1", limit = "50" } = req.query as Record<string, string>;
+  const { date, dateFrom, dateTo, status, search, customerId, type, page = "1", limit = "50" } = req.query as Record<string, string>;
   const skip = (parseInt(page) - 1) * parseInt(limit);
   const where: any = {
-    ...(branchId ? { branchId } : {}),
+    ...getBranchScope(req),
     ...(status ? { status } : {}),
     ...(customerId ? { customerId } : {}),
     ...(type ? { type } : { type: "INVOICE" }),
@@ -482,24 +497,31 @@ router.post("/:id/payment", async (req, res) => {
   res.status(201).json({ payment, paymentStatus, paid: newPaid, balance: Math.max(0, newBalance) });
 });
 
-// ─── Void invoice ────────────────────────────────────────────────────────────
-router.post("/:id/void", async (req, res) => {
-  const { reason } = z.object({ reason: z.string().optional() }).parse(req.body);
+// ─── Void invoice — MANAGER or above, mandatory reason ───────────────────────
+router.post("/:id/void", requireRole("SUPER_ADMIN", "ADMIN", "BUSINESS_ADMIN", "MANAGER"), async (req, res) => {
+  const { reason } = z.object({ reason: z.string().min(3, "A reason of at least 3 characters is required to void an invoice") }).parse(req.body);
   const userId = (req as any).user?.userId;
 
+  const invoiceId = req.params.id as string;
   const invoice = await prisma.invoice.findUniqueOrThrow({
-    where: { id: req.params.id },
+    where: { id: invoiceId },
     include: { items: true },
   });
 
   if (invoice.status === "VOID") { res.status(400).json({ error: "Invoice already voided" }); return; }
+  if (["DRAFT", "HELD"].includes(invoice.status)) {
+    // Drafts/held have no stock deduction — just cancel them
+    await prisma.invoice.update({ where: { id: invoice.id }, data: { status: "VOID", notes: (invoice.notes ? invoice.notes + " | " : "") + `VOID: ${reason}` } });
+    void logAudit(userId, "VOID_INVOICE", "Invoice", invoice.id, { invoiceNo: invoice.invoiceNo, reason, status: invoice.status }, invoice.branchId);
+    res.json({ success: true });
+    return;
+  }
 
   await prisma.$transaction(async (tx) => {
     const wh = await tx.warehouse.findFirst({ where: { branchId: invoice.branchId, isDefault: true } });
     if (wh) {
       for (const line of invoice.items) {
-        const baseQty = line.quantity * (line.uomFactor ?? 1);
-        // Return stock to a "VOID-RET" batch so it re-enters stock
+        const baseQty = r2(line.quantity * (line.uomFactor ?? 1));
         const existing = await tx.stockBatch.findFirst({ where: { itemId: line.itemId, warehouseId: wh.id, batchNo: "VOID-RET" } });
         if (existing) {
           await tx.stockBatch.update({ where: { id: existing.id }, data: { quantity: { increment: baseQty } } });
@@ -507,15 +529,16 @@ router.post("/:id/void", async (req, res) => {
           await tx.stockBatch.create({ data: { batchNo: "VOID-RET", itemId: line.itemId, warehouseId: wh.id, quantity: baseQty, costPrice: 0 } });
         }
         await tx.stockMovement.create({
-          data: { type: "VOID", itemId: line.itemId, warehouseId: wh.id, quantity: baseQty, reference: invoice.invoiceNo, notes: `Void: ${reason ?? ""}`, userId },
+          data: { type: "VOID", itemId: line.itemId, warehouseId: wh.id, quantity: baseQty, reference: invoice.invoiceNo, notes: `Void: ${reason}`, userId },
         });
       }
     }
     await tx.invoice.update({
-      where: { id: req.params.id },
-      data: { status: "VOID", notes: (invoice.notes ? invoice.notes + " | " : "") + `VOID: ${reason ?? "no reason"}` },
+      where: { id: invoiceId },
+      data: { status: "VOID", notes: (invoice.notes ? invoice.notes + " | " : "") + `VOID: ${reason}` },
     });
   });
+  void logAudit(userId, "VOID_INVOICE", "Invoice", invoice.id, { invoiceNo: invoice.invoiceNo, reason, total: invoice.total }, invoice.branchId);
   res.json({ success: true });
 });
 

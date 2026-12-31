@@ -45,16 +45,26 @@ app.listen(PORT, "0.0.0.0", () => {
 
 async function initSequences() {
   try {
-    await prisma.$executeRaw`CREATE SEQUENCE IF NOT EXISTS invoice_no_seq`;
-    await prisma.$executeRaw`CREATE SEQUENCE IF NOT EXISTS payment_no_seq`;
-    const [lastInv, lastPay] = await Promise.all([
-      prisma.invoice.findFirst({ orderBy: { createdAt: "desc" }, select: { invoiceNo: true } }),
-      prisma.payment.findFirst({ orderBy: { createdAt: "desc" }, select: { paymentNo: true } }),
+    await Promise.all([
+      prisma.$executeRaw`CREATE SEQUENCE IF NOT EXISTS invoice_no_seq`,
+      prisma.$executeRaw`CREATE SEQUENCE IF NOT EXISTS payment_no_seq`,
+      prisma.$executeRaw`CREATE SEQUENCE IF NOT EXISTS credit_note_seq`,
+      prisma.$executeRaw`CREATE SEQUENCE IF NOT EXISTS ap_credit_note_seq`,
     ]);
-    const invNum = lastInv ? parseInt(lastInv.invoiceNo.replace(/\D/g, "")) || 0 : 0;
-    const payNum = lastPay ? parseInt(lastPay.paymentNo.replace(/\D/g, "")) || 0 : 0;
-    if (invNum > 0) await prisma.$executeRaw`SELECT setval('invoice_no_seq', ${invNum})`;
-    if (payNum > 0) await prisma.$executeRaw`SELECT setval('payment_no_seq', ${payNum})`;
+    const [lastInv, lastPay, lastCM, lastAP] = await Promise.all([
+      prisma.invoice.findFirst({ where: { invoiceNo: { startsWith: "INV-" } }, orderBy: { createdAt: "desc" }, select: { invoiceNo: true } }),
+      prisma.payment.findFirst({ orderBy: { createdAt: "desc" }, select: { paymentNo: true } }),
+      prisma.invoice.findFirst({ where: { invoiceNo: { startsWith: "CM-" } }, orderBy: { createdAt: "desc" }, select: { invoiceNo: true } }),
+      prisma.supplierInvoice.findFirst({ where: { invoiceNo: { startsWith: "APCM-" } }, orderBy: { createdAt: "desc" }, select: { invoiceNo: true } }),
+    ]);
+    const invNum  = lastInv  ? parseInt(lastInv.invoiceNo.replace(/\D/g, ""))  || 0 : 0;
+    const payNum  = lastPay  ? parseInt(lastPay.paymentNo.replace(/\D/g, ""))  || 0 : 0;
+    const cmNum   = lastCM   ? parseInt(lastCM.invoiceNo.replace(/\D/g, ""))   || 0 : 0;
+    const apCmNum = lastAP   ? parseInt(lastAP.invoiceNo.replace(/\D/g, ""))   || 0 : 0;
+    if (invNum  > 0) await prisma.$executeRaw`SELECT setval('invoice_no_seq',       ${invNum})`;
+    if (payNum  > 0) await prisma.$executeRaw`SELECT setval('payment_no_seq',       ${payNum})`;
+    if (cmNum   > 0) await prisma.$executeRaw`SELECT setval('credit_note_seq',      ${cmNum})`;
+    if (apCmNum > 0) await prisma.$executeRaw`SELECT setval('ap_credit_note_seq',   ${apCmNum})`;
   } catch (err) {
     console.warn("  Warning: Could not initialise number sequences:", (err as Error).message);
   }

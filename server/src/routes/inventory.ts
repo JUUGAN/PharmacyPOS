@@ -6,12 +6,26 @@ const router = Router();
 
 // ─── STOCK ───────────────────────────────────────────────────────────────────
 
+function getBranchScope(req: any): { branchId?: string } {
+  const user = req.user;
+  if (["CASHIER", "PHARMACIST"].includes(user?.role) && user?.branchId) return { branchId: user.branchId };
+  const { branchId } = req.query as Record<string, string>;
+  return branchId ? { branchId } : {};
+}
+
 router.get("/stock", async (req, res) => {
   const { warehouseId, expiringDays } = req.query as Record<string, string>;
+  // For restricted roles, resolve the branch's default warehouse if no explicit warehouseId
+  const scope = getBranchScope(req);
+  let resolvedWarehouseId = warehouseId;
+  if (!resolvedWarehouseId && scope.branchId) {
+    const wh = await prisma.warehouse.findFirst({ where: { branchId: scope.branchId, isDefault: true } });
+    if (wh) resolvedWarehouseId = wh.id;
+  }
   const batches = await prisma.stockBatch.findMany({
     where: {
       quantity: { gt: 0 },
-      ...(warehouseId ? { warehouseId } : {}),
+      ...(resolvedWarehouseId ? { warehouseId: resolvedWarehouseId } : {}),
       ...(expiringDays ? {
         expiryDate: {
           lte: new Date(Date.now() + parseInt(expiringDays) * 86400000),
@@ -26,6 +40,34 @@ router.get("/stock", async (req, res) => {
     orderBy: { expiryDate: "asc" },
   });
   res.json(batches);
+});
+
+// Items below reorder level per branch/warehouse
+router.get("/stock/low", async (req, res) => {
+  const scope = getBranchScope(req);
+  // Aggregate stock per item in the branch's warehouses
+  const whs = scope.branchId
+    ? await prisma.warehouse.findMany({ where: { branchId: scope.branchId }, select: { id: true } })
+    : [];
+  const whIds = whs.map(w => w.id);
+  const groups = await prisma.stockBatch.groupBy({
+    by: ["itemId"],
+    where: {
+      quantity: { gt: 0 },
+      ...(whIds.length ? { warehouseId: { in: whIds } } : {}),
+    },
+    _sum: { quantity: true },
+  });
+  const itemIds = groups.map(g => g.itemId);
+  const items = await prisma.item.findMany({
+    where: { id: { in: itemIds }, isInventoryItem: true, reorderLevel: { gt: 0 } },
+    include: { uom: true, category: true },
+  });
+  const qtyMap = Object.fromEntries(groups.map(g => [g.itemId, g._sum.quantity ?? 0]));
+  const low = items
+    .filter(i => qtyMap[i.id] <= i.reorderLevel)
+    .map(i => ({ ...i, currentStock: qtyMap[i.id], reorderLevel: i.reorderLevel }));
+  res.json(low);
 });
 
 // Return available batches grouped by itemId — used by Quote→Invoice batch selection

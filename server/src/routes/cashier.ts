@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import prisma from "../lib/prisma";
+import { logAudit } from "../lib/audit";
 
 const router = Router();
 
@@ -121,6 +122,8 @@ router.put("/shifts/:id/close", async (req, res) => {
       ...(notes ? { notes } : {}),
     },
   });
+  void logAudit(userId, "CLOSE_SHIFT", "CashierShift", req.params.id,
+    { closingBalance, variance, payIn, payOut, branchId: shift.branchId }, shift.branchId);
   res.json(updated);
 });
 
