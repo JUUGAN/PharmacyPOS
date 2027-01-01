@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import prisma from "../lib/prisma";
+import { toN } from "../lib/decimal";
 
 const router = Router();
 
@@ -256,7 +257,7 @@ router.post("/grn/:id/post", async (req, res) => {
     for (const item of grn.items) {
       const factor = item.uomFactor ?? 1;
       const baseQty = item.quantity * factor;
-      const costPerPCS = factor > 1 ? item.unitCost / factor : item.unitCost;
+      const costPerPCS = factor > 1 ? toN(item.unitCost) / factor : toN(item.unitCost);
 
       if (item.batchNo) {
         const existing = await tx.stockBatch.findFirst({
@@ -265,7 +266,7 @@ router.post("/grn/:id/post", async (req, res) => {
         if (existing) {
           let newCost: number;
           if (valuation === "WAVG") {
-            newCost = (existing.quantity * existing.costPrice + baseQty * costPerPCS) / (existing.quantity + baseQty);
+            newCost = (existing.quantity * toN(existing.costPrice) + baseQty * costPerPCS) / (existing.quantity + baseQty);
           } else {
             newCost = costPerPCS;
           }

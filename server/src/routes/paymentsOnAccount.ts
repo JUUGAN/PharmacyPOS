@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import prisma from "../lib/prisma";
+import { toN } from "../lib/decimal";
 
 const router = Router();
 
@@ -73,11 +74,11 @@ router.post("/:id/apply", async (req, res) => {
 
   await prisma.$transaction(async (tx) => {
     const poa = await tx.paymentOnAccount.findUniqueOrThrow({ where: { id: req.params.id } });
-    if (poa.remaining < amount - 0.001) {
-      throw new Error(`Insufficient balance. Available: ${poa.remaining.toFixed(2)}, requested: ${amount.toFixed(2)}`);
+    if (toN(poa.remaining) < amount - 0.001) {
+      throw new Error(`Insufficient balance. Available: ${toN(poa.remaining).toFixed(2)}, requested: ${amount.toFixed(2)}`);
     }
     const inv = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
-    const apply = Math.min(amount, inv.balance);
+    const apply = Math.min(amount, toN(inv.balance));
     if (apply <= 0) throw new Error("Invoice has no outstanding balance");
 
     // Create application record
@@ -86,7 +87,7 @@ router.post("/:id/apply", async (req, res) => {
     });
 
     // Update POA remaining
-    const newRemaining = poa.remaining - apply;
+    const newRemaining = toN(poa.remaining) - apply;
     const newStatus = newRemaining <= 0.001 ? "APPLIED" : "PARTIAL";
     await tx.paymentOnAccount.update({
       where: { id: poa.id },
@@ -106,8 +107,8 @@ router.post("/:id/apply", async (req, res) => {
         collectedById: userId || null,
       },
     });
-    const newPaid = inv.paid + apply;
-    const newBalance = Math.max(0, inv.balance - apply);
+    const newPaid = toN(inv.paid) + apply;
+    const newBalance = Math.max(0, toN(inv.balance) - apply);
     const paymentStatus = newBalance <= 0.001 ? "PAID" : newPaid > 0 ? "PARTIAL" : "UNPAID";
     await tx.invoice.update({
       where: { id: invoiceId },

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import prisma from "../lib/prisma";
+import { toN } from "../lib/decimal";
 
 const router = Router();
 
@@ -100,8 +101,8 @@ router.post("/:id/approve", async (req, res) => {
     // Reduce invoice balance if linked
     if (cheque.invoiceId) {
       const inv = await tx.invoice.findUniqueOrThrow({ where: { id: cheque.invoiceId } });
-      const newPaid = inv.paid + cheque.amount;
-      const newBalance = Math.max(0, inv.balance - cheque.amount);
+      const newPaid = toN(inv.paid) + toN(cheque.amount);
+      const newBalance = Math.max(0, toN(inv.balance) - toN(cheque.amount));
       const paymentStatus = newBalance <= 0.001 ? "PAID" : newPaid > 0 ? "PARTIAL" : "UNPAID";
       await tx.invoice.update({
         where: { id: cheque.invoiceId },

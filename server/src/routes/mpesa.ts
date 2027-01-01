@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import prisma from "../lib/prisma";
 import { initiateSTKPush } from "../services/mpesa.service";
+import { toN } from "../lib/decimal";
 
 const router = Router();
 
@@ -88,7 +89,7 @@ export const mpesaCallbackHandler: import("express").RequestHandler = async (req
 
       // Auto-apply payment to invoice on confirmed callback (not on STK Push)
       if (tx.invoiceId) {
-        await applyMpesaPaymentToInvoice(tx.invoiceId, tx.amount, mpesaRef, tx.phone);
+        await applyMpesaPaymentToInvoice(tx.invoiceId, toN(tx.amount), mpesaRef, tx.phone);
       }
     } else {
       await prisma.mpesaTransaction.update({
@@ -107,13 +108,13 @@ router.post("/callback", mpesaCallbackHandler);
 // Auto-apply M-Pesa payment to a posted invoice (idempotent — checks for duplicate mpesaRef)
 async function applyMpesaPaymentToInvoice(invoiceId: string, amount: number, mpesaRef: string, phone: string) {
   const invoice = await prisma.invoice.findUnique({ where: { id: invoiceId } });
-  if (!invoice || invoice.status !== "POSTED" || invoice.balance <= 0) return;
+  if (!invoice || invoice.status !== "POSTED" || toN(invoice.balance) <= 0) return;
 
   // Guard: don't double-apply same M-Pesa receipt
   const dup = await prisma.payment.findFirst({ where: { mpesaRef } });
   if (dup) return;
 
-  const apply = r2(Math.min(amount, invoice.balance));
+  const apply = r2(Math.min(amount, toN(invoice.balance)));
   if (apply <= 0) return;
 
   const seq: { nextval: bigint }[] = await prisma.$queryRaw`SELECT nextval('payment_no_seq')`;
@@ -135,9 +136,9 @@ async function applyMpesaPaymentToInvoice(invoiceId: string, amount: number, mpe
     prisma.invoice.update({
       where: { id: invoiceId },
       data: {
-        paid: r2(invoice.paid + apply),
-        balance: r2(invoice.balance - apply),
-        paymentStatus: invoice.balance - apply <= 0.001 ? "PAID" : "PARTIAL",
+        paid: r2(toN(invoice.paid) + apply),
+        balance: r2(toN(invoice.balance) - apply),
+        paymentStatus: toN(invoice.balance) - apply <= 0.001 ? "PAID" : "PARTIAL",
       },
     }),
   ]);
@@ -160,7 +161,7 @@ router.post("/confirm", async (req, res) => {
   });
 
   if (tx.invoiceId) {
-    await applyMpesaPaymentToInvoice(tx.invoiceId, tx.amount, mpesaRef, tx.phone);
+    await applyMpesaPaymentToInvoice(tx.invoiceId, toN(tx.amount), mpesaRef, tx.phone);
   }
 
   res.json({ status: "SUCCESS", mpesaRef });

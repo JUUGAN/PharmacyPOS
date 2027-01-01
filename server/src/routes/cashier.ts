@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import prisma from "../lib/prisma";
 import { logAudit } from "../lib/audit";
+import { toN } from "../lib/decimal";
 
 const router = Router();
 
@@ -88,15 +89,15 @@ router.put("/shifts/:id/close", async (req, res) => {
   // Build the reconciliation snapshot from entries — same logic as /summary
   const entries = await prisma.cashierEntry.findMany({ where: { shiftId: req.params.id } });
   const active = entries.filter(e => !e.isReversed);
-  const payIn    = active.filter(e => e.type === "PAYMENT_IN"  && e.amount > 0).reduce((s, e) => s + e.amount, 0);
-  const payOut   = active.filter(e => e.type === "PAYMENT_OUT" && e.amount > 0).reduce((s, e) => s + e.amount, 0);
-  const expenses = active.filter(e => e.type === "EXPENSE"     && e.amount > 0).reduce((s, e) => s + e.amount, 0);
-  const floatAmt = active.filter(e => e.type === "FLOAT").reduce((s, e) => s + e.amount, 0);
+  const payIn    = active.filter(e => e.type === "PAYMENT_IN"  && toN(e.amount) > 0).reduce((s, e) => s + toN(e.amount), 0);
+  const payOut   = active.filter(e => e.type === "PAYMENT_OUT" && toN(e.amount) > 0).reduce((s, e) => s + toN(e.amount), 0);
+  const expenses = active.filter(e => e.type === "EXPENSE"     && toN(e.amount) > 0).reduce((s, e) => s + toN(e.amount), 0);
+  const floatAmt = active.filter(e => e.type === "FLOAT").reduce((s, e) => s + toN(e.amount), 0);
   const byMethod: Record<string, number> = {};
-  for (const e of active.filter(e => e.type === "PAYMENT_IN" && e.amount > 0)) {
-    byMethod[e.method] = (byMethod[e.method] ?? 0) + e.amount;
+  for (const e of active.filter(e => e.type === "PAYMENT_IN" && toN(e.amount) > 0)) {
+    byMethod[e.method] = (byMethod[e.method] ?? 0) + toN(e.amount);
   }
-  const expectedCash = shift.openingBalance + (byMethod["CASH"] ?? 0) - payOut - expenses + floatAmt;
+  const expectedCash = toN(shift.openingBalance) + (byMethod["CASH"] ?? 0) - payOut - expenses + floatAmt;
   const variance     = closingBalance - expectedCash;
 
   const reconciliationData = {
@@ -163,7 +164,7 @@ router.post("/entries/:id/reverse", async (req, res) => {
         shiftId:     original.shiftId,
         type:        original.type,
         method:      original.method,
-        amount:      -Math.abs(original.amount),
+        amount:      -Math.abs(toN(original.amount)),
         reference:   original.reference,
         description: `REVERSAL of: ${original.description || original.id}`,
         createdById: userId,
@@ -210,16 +211,16 @@ router.post("/invoices/:id/collect", async (req, res) => {
   const totalCollected = data.payments.reduce((s, p) => s + p.amount, 0);
 
   // Reject overpayment — change must be handled by the cashier, not persisted as negative balance
-  if (totalCollected > invoice.balance + 0.001) {
+  if (totalCollected > toN(invoice.balance) + 0.001) {
     res.status(400).json({
-      error: `Payment total (KES ${totalCollected.toFixed(2)}) exceeds outstanding balance (KES ${invoice.balance.toFixed(2)})`,
+      error: `Payment total (KES ${totalCollected.toFixed(2)}) exceeds outstanding balance (KES ${toN(invoice.balance).toFixed(2)})`,
     });
     return;
   }
 
-  const newPaid = invoice.paid + totalCollected;
-  const newBalance = Math.max(0, invoice.total - newPaid);
-  const paymentStatus = newPaid >= invoice.total - 0.001 ? "PAID" : newPaid > 0 ? "PARTIAL" : "UNPAID";
+  const newPaid = toN(invoice.paid) + totalCollected;
+  const newBalance = Math.max(0, toN(invoice.total) - newPaid);
+  const paymentStatus = newPaid >= toN(invoice.total) - 0.001 ? "PAID" : newPaid > 0 ? "PARTIAL" : "UNPAID";
 
   const result = await prisma.$transaction(async tx => {
     // Find the open shift inside the transaction to avoid TOCTOU race
@@ -289,15 +290,15 @@ router.get("/shifts/:id/summary", async (req, res) => {
 
   const activeEntries = entries.filter(e => !e.isReversed); // exclude reversed entries
 
-  const payIn    = activeEntries.filter(e => e.type === "PAYMENT_IN"  && e.amount > 0).reduce((s, e) => s + e.amount, 0);
-  const payOut   = activeEntries.filter(e => e.type === "PAYMENT_OUT" && e.amount > 0).reduce((s, e) => s + e.amount, 0);
-  const expenses = activeEntries.filter(e => e.type === "EXPENSE"     && e.amount > 0).reduce((s, e) => s + e.amount, 0);
-  const floatAmt = activeEntries.filter(e => e.type === "FLOAT").reduce((s, e) => s + e.amount, 0);
+  const payIn    = activeEntries.filter(e => e.type === "PAYMENT_IN"  && toN(e.amount) > 0).reduce((s, e) => s + toN(e.amount), 0);
+  const payOut   = activeEntries.filter(e => e.type === "PAYMENT_OUT" && toN(e.amount) > 0).reduce((s, e) => s + toN(e.amount), 0);
+  const expenses = activeEntries.filter(e => e.type === "EXPENSE"     && toN(e.amount) > 0).reduce((s, e) => s + toN(e.amount), 0);
+  const floatAmt = activeEntries.filter(e => e.type === "FLOAT").reduce((s, e) => s + toN(e.amount), 0);
 
   // Break down pay-ins by payment method
   const byMethod: Record<string, number> = {};
-  for (const e of activeEntries.filter(e => e.type === "PAYMENT_IN" && e.amount > 0)) {
-    byMethod[e.method] = (byMethod[e.method] ?? 0) + e.amount;
+  for (const e of activeEntries.filter(e => e.type === "PAYMENT_IN" && toN(e.amount) > 0)) {
+    byMethod[e.method] = (byMethod[e.method] ?? 0) + toN(e.amount);
   }
   const cashTotal  = byMethod["CASH"]  ?? 0;
   const mpesaTotal = byMethod["MPESA"] ?? 0;
@@ -306,14 +307,14 @@ router.get("/shifts/:id/summary", async (req, res) => {
     .filter(([m]) => !["CASH", "MPESA", "CARD"].includes(m))
     .reduce((s, [, v]) => s + v, 0);
 
-  const net = shift.openingBalance + payIn - payOut - expenses + floatAmt;
+  const net = toN(shift.openingBalance) + payIn - payOut - expenses + floatAmt;
 
   res.json({
-    openingBalance: shift.openingBalance,
+    openingBalance: toN(shift.openingBalance),
     payIn, payOut, expenses, floatAmt, net,
     cashTotal, mpesaTotal, cardTotal, otherTotal, byMethod,
-    closingBalance: shift.closingBalance,
-    variance: shift.closingBalance != null ? shift.closingBalance - net : null,
+    closingBalance: shift.closingBalance != null ? toN(shift.closingBalance) : null,
+    variance: shift.closingBalance != null ? toN(shift.closingBalance) - net : null,
     entries,
   });
 });

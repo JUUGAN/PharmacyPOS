@@ -1,5 +1,6 @@
 import { Router } from "express";
 import prisma from "../lib/prisma";
+import { toN } from "../lib/decimal";
 
 const router = Router();
 
@@ -98,7 +99,7 @@ router.get("/stock-valuation", async (req, res) => {
       item: itemMap[b.itemId],
       qty: b._sum.quantity ?? 0,
       avgCost: b._avg.costPrice ?? 0,
-      value: (b._sum.quantity ?? 0) * (b._avg.costPrice ?? 0),
+      value: (b._sum.quantity ?? 0) * toN(b._avg.costPrice),
     }))
     .sort((a, b) => b.value - a.value);
   const totalValue = rows.reduce((s, r) => s + r.value, 0);
@@ -117,7 +118,7 @@ router.get("/stock-aging", async (req, res) => {
   const rows = batches
     .map(b => ({
       id: b.id, batchNo: b.batchNo, qty: b.quantity, costPrice: b.costPrice,
-      value: b.quantity * b.costPrice, expiryDate: b.expiryDate, createdAt: b.createdAt,
+      value: b.quantity * toN(b.costPrice), expiryDate: b.expiryDate, createdAt: b.createdAt,
       daysOnHand: Math.floor((now - new Date(b.createdAt).getTime()) / 86400000),
       item: b.item, warehouse: b.warehouse,
     }))
@@ -227,14 +228,14 @@ router.get("/general-ledger", async (req, res) => {
       ]);
       const openingMap: Record<string, number> = {};
       for (const l of openingLines) {
-        openingMap[l.accountId] = (l._sum.debit ?? 0) - (l._sum.credit ?? 0);
+        openingMap[l.accountId] = toN(l._sum.debit) - toN(l._sum.credit);
       }
       const result = accounts
         .filter(acc => acc.journalLines.length > 0 || acc.id in openingMap)
         .map(acc => {
           const opening = openingMap[acc.id] ?? 0;
-          const periodDebit  = acc.journalLines.reduce((s, l) => s + l.debit, 0);
-          const periodCredit = acc.journalLines.reduce((s, l) => s + l.credit, 0);
+          const periodDebit  = acc.journalLines.reduce((s, l) => s + toN(l.debit), 0);
+          const periodCredit = acc.journalLines.reduce((s, l) => s + toN(l.credit), 0);
           return {
             account: { id: acc.id, code: acc.code, name: acc.name, type: acc.type },
             opening,
@@ -425,11 +426,11 @@ router.get("/sales/trend", async (req, res) => {
       const key = periodKey(new Date(inv.date));
       if (!buckets[key]) buckets[key] = { period: key, revenue: 0, paid: 0, balance: 0, count: 0, refunds: 0 };
       if (inv.type === "CREDIT_NOTE") {
-        buckets[key].refunds += inv.total;
+        buckets[key].refunds += toN(inv.total);
       } else {
-        buckets[key].revenue += inv.total;
-        buckets[key].paid += inv.paid;
-        buckets[key].balance += inv.balance;
+        buckets[key].revenue += toN(inv.total);
+        buckets[key].paid += toN(inv.paid);
+        buckets[key].balance += toN(inv.balance);
         buckets[key].count += 1;
       }
     }
@@ -487,8 +488,8 @@ router.get("/sales/itemwise", async (req, res) => {
       .map(g => {
         const item = itemMap[g.itemId];
         const qty = g._sum.quantity ?? 0;
-        const revenue = g._sum.lineTotal ?? 0;
-        const avgCost = costMap[g.itemId] ?? 0;
+        const revenue = toN(g._sum.lineTotal);
+        const avgCost = toN(costMap[g.itemId]);
         const cogs = qty * avgCost;
         const gp = revenue - cogs;
         const gpPct = revenue > 0 ? (gp / revenue) * 100 : 0;
@@ -526,7 +527,7 @@ router.get("/sales/gross-profit", async (req, res) => {
       prisma.cashierEntry.aggregate({ where: { ...entryWhere, isReversal: false, isReversed: false }, _sum: { amount: true } }),
     ]);
 
-    const revenue = invoiceAgg._sum.total ?? 0;
+    const revenue = toN(invoiceAgg._sum.total);
     const invoiceCount = invoiceAgg._count.id;
 
     // COGS = sum (qty × avgCostByItem)
@@ -538,12 +539,12 @@ router.get("/sales/gross-profit", async (req, res) => {
     const avgCosts = itemIds.length > 0
       ? await prisma.stockBatch.groupBy({ by: ["itemId"], where: { itemId: { in: itemIds } }, _avg: { costPrice: true } })
       : [];
-    const costMap = Object.fromEntries(avgCosts.map(a => [a.itemId, a._avg.costPrice ?? 0]));
+    const costMap = Object.fromEntries(avgCosts.map(a => [a.itemId, toN(a._avg.costPrice)]));
     const cogs = Object.entries(itemQtyMap).reduce((s, [id, qty]) => s + qty * (costMap[id] ?? 0), 0);
 
     const grossProfit = revenue - cogs;
     const gpPct = revenue > 0 ? (grossProfit / revenue) * 100 : 0;
-    const operatingExpenses = expenses._sum.amount ?? 0;
+    const operatingExpenses = toN(expenses._sum.amount);
     const netProfit = grossProfit - operatingExpenses;
 
     res.json({ revenue, cogs, grossProfit, gpPct, operatingExpenses, netProfit, invoiceCount, dateFrom: from.toISOString().slice(0, 10), dateTo: to.toISOString().slice(0, 10) });
@@ -578,8 +579,8 @@ router.get("/purchases/abc", async (req, res) => {
       orderBy: { name: "asc" },
     });
 
-    const salesMap = Object.fromEntries(grouped.map(g => [g.itemId, { qty: g._sum.quantity ?? 0, value: g._sum.lineTotal ?? 0 }]));
-    const totalValue = grouped.reduce((s, g) => s + (g._sum.lineTotal ?? 0), 0);
+    const salesMap = Object.fromEntries(grouped.map(g => [g.itemId, { qty: g._sum.quantity ?? 0, value: toN(g._sum.lineTotal) }]));
+    const totalValue = grouped.reduce((s, g) => s + toN(g._sum.lineTotal), 0);
 
     // Sort selling items by value desc
     const selling = items.filter(i => salesMap[i.id]).map(i => ({ ...salesMap[i.id], item: { id: i.id, name: i.name, code: i.code, uom: i.uom, category: i.category } }));
@@ -692,23 +693,23 @@ router.get("/finance/pl", async (req, res) => {
       }),
     ]);
 
-    const grossRevenue = invAgg._sum.total ?? 0;
-    const returns = creditNotes._sum.total ?? 0;
+    const grossRevenue = toN(invAgg._sum.total);
+    const returns = toN(creditNotes._sum.total);
     const netRevenue = grossRevenue - returns;
-    const discounts = invAgg._sum.discount ?? 0;
+    const discounts = toN(invAgg._sum.discount);
 
     // COGS from InvoiceItems × avg batch cost
     const itemQtyMap: Record<string, number> = {};
     for (const ii of invoiceItems) itemQtyMap[ii.itemId] = (itemQtyMap[ii.itemId] ?? 0) + ii.quantity;
     const itemIds = Object.keys(itemQtyMap);
     const avgCosts = itemIds.length > 0 ? await prisma.stockBatch.groupBy({ by: ["itemId"], where: { itemId: { in: itemIds } }, _avg: { costPrice: true } }) : [];
-    const costMap = Object.fromEntries(avgCosts.map(a => [a.itemId, a._avg.costPrice ?? 0]));
+    const costMap = Object.fromEntries(avgCosts.map(a => [a.itemId, toN(a._avg.costPrice)]));
     const cogs = Object.entries(itemQtyMap).reduce((s, [id, qty]) => s + qty * (costMap[id] ?? 0), 0);
 
     const grossProfit = netRevenue - cogs;
     const gpPct = netRevenue > 0 ? (grossProfit / netRevenue) * 100 : 0;
 
-    const expenseMap = Object.fromEntries(expenses.map(e => [e.type, e._sum.amount ?? 0]));
+    const expenseMap = Object.fromEntries(expenses.map(e => [e.type, toN(e._sum.amount)]));
     const operatingExpenses = expenseMap["EXPENSE"] ?? 0;
     const otherOut = expenseMap["PAYMENT_OUT"] ?? 0;
     const totalExpenses = operatingExpenses + otherOut;
@@ -754,7 +755,7 @@ router.get("/finance/branch-profit", async (req, res) => {
     ]);
 
     const invMap = Object.fromEntries(invByBranch.map(b => [b.branchId, b]));
-    const creditMap = Object.fromEntries(creditsByBranch.map(b => [b.branchId, b._sum.total ?? 0]));
+    const creditMap = Object.fromEntries(creditsByBranch.map(b => [b.branchId, toN(b._sum.total)]));
 
     // Per-branch COGS
     const branchItems = await prisma.invoiceItem.groupBy({
@@ -766,7 +767,7 @@ router.get("/finance/branch-profit", async (req, res) => {
     const globalAvgCosts = allItemIds.length > 0
       ? await prisma.stockBatch.groupBy({ by: ["itemId"], where: { itemId: { in: allItemIds } }, _avg: { costPrice: true } })
       : [];
-    const globalCostMap = Object.fromEntries(globalAvgCosts.map(a => [a.itemId, a._avg.costPrice ?? 0]));
+    const globalCostMap = Object.fromEntries(globalAvgCosts.map(a => [a.itemId, toN(a._avg.costPrice)]));
 
     // Per-branch invoice items
     const branchItemRows = await prisma.invoiceItem.groupBy({
@@ -777,12 +778,12 @@ router.get("/finance/branch-profit", async (req, res) => {
     // Note: Prisma groupBy can't group by multiple non-unique combinations easily without raw query
     // We'll use a simplified approach: use global avg cost across branches
     const globalCOGS = branchItemRows.reduce((s, r) => s + (r._sum.quantity ?? 0) * (globalCostMap[r.itemId] ?? 0), 0);
-    const globalRevenue = invByBranch.reduce((s, b) => s + (b._sum.total ?? 0), 0);
+    const globalRevenue = invByBranch.reduce((s, b) => s + toN(b._sum.total), 0);
     const cogsRatio = globalRevenue > 0 ? globalCOGS / globalRevenue : 0;
 
     const rows = branches.map(branch => {
       const inv = invMap[branch.id];
-      const revenue = inv?._sum?.total ?? 0;
+      const revenue = toN(inv?._sum?.total);
       const returns = creditMap[branch.id] ?? 0;
       const netRevenue = revenue - returns;
       const cogs = netRevenue * cogsRatio;
@@ -819,9 +820,9 @@ router.get("/sales/vat-summary", async (req, res) => {
 
     const rows = lines.map(l => ({
       taxRate: l.taxRate,
-      taxableAmount: r2((l._sum.lineTotal ?? 0) - (l._sum.taxAmount ?? 0)),
-      taxAmount: r2(l._sum.taxAmount ?? 0),
-      grossAmount: r2(l._sum.lineTotal ?? 0),
+      taxableAmount: r2(toN(l._sum.lineTotal) - toN(l._sum.taxAmount)),
+      taxAmount: r2(toN(l._sum.taxAmount)),
+      grossAmount: r2(toN(l._sum.lineTotal)),
       lineCount: l._count.id,
     })).sort((a, b) => a.taxRate - b.taxRate);
 
@@ -860,7 +861,7 @@ router.get("/sales/payment-methods", async (req, res) => {
 
     const rows = grouped.map(p => ({
       method: p.method,
-      total: r2(p._sum.amount ?? 0),
+      total: r2(toN(p._sum.amount)),
       count: p._count.id,
     })).sort((a, b) => b.total - a.total);
 

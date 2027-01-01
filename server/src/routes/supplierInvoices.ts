@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import prisma from "../lib/prisma";
+import { toN } from "../lib/decimal";
 
 const router = Router();
 
@@ -164,7 +165,7 @@ router.put("/:id", async (req, res) => {
       subTotal,
       taxAmount,
       total,
-      balance: total - existing.paid,
+      balance: total - toN(existing.paid),
       items: {
         create: lines.map(l => ({
           itemId: l.itemId,
@@ -208,7 +209,7 @@ router.post("/:id/post", async (req, res) => {
     for (const item of invoice.items) {
       const factor = item.uomFactor ?? 1;
       const baseQty = item.quantity * factor;
-      const costPerPCS = factor > 1 ? item.unitCost / factor : item.unitCost;
+      const costPerPCS = factor > 1 ? toN(item.unitCost) / factor : toN(item.unitCost);
 
       if (item.batchNo) {
         const existing = await tx.stockBatch.findFirst({
@@ -217,7 +218,7 @@ router.post("/:id/post", async (req, res) => {
         if (existing) {
           let newCost: number;
           if (valuation === "WAVG") {
-            newCost = (existing.quantity * existing.costPrice + baseQty * costPerPCS) / (existing.quantity + baseQty);
+            newCost = (existing.quantity * toN(existing.costPrice) + baseQty * costPerPCS) / (existing.quantity + baseQty);
           } else {
             newCost = costPerPCS; // FIFO or LAST_COST: store the per-PCS cost
           }

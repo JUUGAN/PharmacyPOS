@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import prisma from "../lib/prisma";
 import { logAudit } from "../lib/audit";
+import { toN } from "../lib/decimal";
 
 const router = Router();
 
@@ -115,10 +116,10 @@ router.post("/ar", async (req, res) => {
 
     // Apply credit to the base invoice's outstanding balance
     if (baseInv) {
-      const creditApplied = r2(Math.min(total, baseInv.balance));
+      const creditApplied = r2(Math.min(total, toN(baseInv.balance)));
       if (creditApplied > 0) {
-        const newPaid    = r2(baseInv.paid + creditApplied);
-        const newBalance = r2(Math.max(0, baseInv.total - newPaid));
+        const newPaid    = r2(toN(baseInv.paid) + creditApplied);
+        const newBalance = r2(Math.max(0, toN(baseInv.total) - newPaid));
         const payStatus  = newBalance <= 0.001 ? "PAID" : newPaid > 0.001 ? "PARTIAL" : baseInv.paymentStatus;
         await tx.invoice.update({
           where: { id: baseInv.id },

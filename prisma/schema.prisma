@@ -115,8 +115,8 @@ model BusinessPartner {
   county         String?
   kraPin         String?
   nhifNo         String?
-  creditLimit    Float               @default(0)
-  balance        Float               @default(0)
+  creditLimit    Decimal             @default(0) @db.Decimal(19, 4)
+  balance        Decimal             @default(0) @db.Decimal(19, 4)
   markup         Float               @default(0)
   useMarkup      Boolean             @default(false)
   isActive       Boolean             @default(true)
@@ -245,7 +245,7 @@ model PricelistEntry {
   item        Item          @relation(fields: [itemId], references: [id])
   uomId       String
   uom         UnitOfMeasure @relation(fields: [uomId], references: [id])
-  unitPrice   Float
+  unitPrice   Decimal       @db.Decimal(19, 4)
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
   @@unique([pricelistId, itemId, uomId])
@@ -271,9 +271,9 @@ model Item {
   taxGroupId          String?
   taxGroup            TaxGroup?            @relation(fields: [taxGroupId], references: [id])
   barcode             String?
-  sellingPrice        Float                @default(0)
-  wholesalePrice      Float                @default(0)
-  insurancePrice      Float                @default(0)
+  sellingPrice        Decimal              @default(0) @db.Decimal(19, 4)
+  wholesalePrice      Decimal              @default(0) @db.Decimal(19, 4)
+  insurancePrice      Decimal              @default(0) @db.Decimal(19, 4)
   reorderLevel        Float                @default(0)
   isControlled        Boolean              @default(false)
   requirePrescription Boolean              @default(false)
@@ -315,7 +315,7 @@ model ItemSupplier {
   isPreferred       Boolean         @default(false)
   supplierCode      String?
   leadTimeDays      Int?
-  lastCost          Float?
+  lastCost          Decimal?            @db.Decimal(19, 4)
   notes             String?
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
@@ -387,8 +387,8 @@ model JournalLine {
   entry     JournalEntry @relation(fields: [entryId], references: [id])
   accountId String
   account   Account      @relation(fields: [accountId], references: [id])
-  debit     Float        @default(0)
-  credit    Float        @default(0)
+  debit     Decimal      @default(0) @db.Decimal(19, 4)
+  credit    Decimal      @default(0) @db.Decimal(19, 4)
   notes     String?
 }
 
@@ -404,7 +404,7 @@ model StockBatch {
   expiryDate  DateTime?
   mfgDate     DateTime?
   quantity    Float     @default(0)
-  costPrice   Float     @default(0)
+  costPrice   Decimal   @default(0) @db.Decimal(19, 4)
   supplierId  String?
   quarantined Boolean   @default(false)
   quarantineReason String?
@@ -428,7 +428,7 @@ model StockMovement {
   user        User?     @relation(fields: [userId], references: [id])
   batchNo     String?
   quantity    Float
-  costPrice   Float?
+  costPrice   Decimal?  @db.Decimal(19, 4)
   reference   String?
   notes       String?
   createdAt   DateTime  @default(now())
@@ -464,7 +464,7 @@ model StockAdjustmentItem {
   batchNo      String?
   expiryDate   DateTime?
   quantity     Float
-  costPrice    Float           @default(0)
+  costPrice    Decimal         @default(0) @db.Decimal(19, 4)
 }
 
 // ─── STOCK COUNT ─────────────────────────────────────────────────────────────
@@ -529,7 +529,7 @@ model PurchaseOrderItem {
   uomId     String?
   uomFactor Float         @default(1)
   quantity  Float
-  unitCost  Float
+  unitCost  Decimal       @db.Decimal(19, 4)
   received  Float         @default(0)
 }
 
@@ -566,7 +566,7 @@ model GRNItem {
   uomId      String?
   uomFactor  Float             @default(1)
   quantity   Float
-  unitCost   Float
+  unitCost   Decimal           @db.Decimal(19, 4)
   batchNo    String?
   expiryDate DateTime?
   mfgDate    DateTime?
@@ -593,11 +593,11 @@ model SupplierInvoice {
   dueDate       DateTime?
   status        String                @default("DRAFT")
   paymentStatus String                @default("UNPAID")
-  subTotal      Float                 @default(0)
-  taxAmount     Float                 @default(0)
-  total         Float                 @default(0)
-  paid          Float                 @default(0)
-  balance       Float                 @default(0)
+  subTotal      Decimal               @default(0) @db.Decimal(19, 4)
+  taxAmount     Decimal               @default(0) @db.Decimal(19, 4)
+  total         Decimal               @default(0) @db.Decimal(19, 4)
+  paid          Decimal               @default(0) @db.Decimal(19, 4)
+  balance       Decimal               @default(0) @db.Decimal(19, 4)
   notes         String?
   type          String                @default("INVOICE")
   baseSIId      String?
@@ -617,11 +617,11 @@ model SupplierInvoiceItem {
   uomId      String?
   uomFactor  Float           @default(1)
   quantity   Float
-  unitCost   Float
+  unitCost   Decimal         @db.Decimal(19, 4)
   discount   Float           @default(0)
   taxRate    Float           @default(0)
-  taxAmount  Float           @default(0)
-  amount     Float
+  taxAmount  Decimal         @default(0) @db.Decimal(19, 4)
+  amount     Decimal         @db.Decimal(19, 4)
   batchNo    String?
   expiryDate DateTime?
   mfgDate    DateTime?
@@ -650,13 +650,13 @@ model Invoice {
   doctorName     String?
   status         String           @default("DRAFT")
   paymentStatus  String           @default("UNPAID")
-  subTotal         Float            @default(0)
-  taxAmount        Float            @default(0)
-  discount         Float            @default(0)
-  invoiceDiscount  Float            @default(0)
-  total            Float            @default(0)
-  paid           Float            @default(0)
-  balance        Float            @default(0)
+  subTotal         Decimal          @default(0) @db.Decimal(19, 4)
+  taxAmount        Decimal          @default(0) @db.Decimal(19, 4)
+  discount         Decimal          @default(0) @db.Decimal(19, 4)
+  invoiceDiscount  Decimal          @default(0) @db.Decimal(19, 4)
+  total            Decimal          @default(0) @db.Decimal(19, 4)
+  paid             Decimal          @default(0) @db.Decimal(19, 4)
+  balance          Decimal          @default(0) @db.Decimal(19, 4)
   notes          String?
   quotationId    String?
   type           String   @default("INVOICE")
@@ -683,11 +683,11 @@ model InvoiceItem {
   uom       UnitOfMeasure? @relation("InvoiceItemUom", fields: [uomId], references: [id])
   uomFactor Float          @default(1)
   quantity  Float
-  unitPrice Float
-  discount  Float   @default(0)
-  taxRate   Float   @default(0)
-  taxAmount Float   @default(0)
-  lineTotal Float
+  unitPrice Decimal        @db.Decimal(19, 4)
+  discount  Float          @default(0)
+  taxRate   Float          @default(0)
+  taxAmount Decimal        @default(0) @db.Decimal(19, 4)
+  lineTotal Decimal        @db.Decimal(19, 4)
   batchNo    String?
   batchQty   Float?
   expiryDate DateTime?
@@ -710,7 +710,7 @@ model InvoiceBatchAllocation {
   batchNo       String
   expiryDate    DateTime?
   quantity      Float        // base unit (PCS) quantity taken from this batch
-  costPrice     Float        @default(0) // batch cost at time of sale — needed for void restoration
+  costPrice     Decimal      @default(0) @db.Decimal(19, 4) // batch cost at time of sale — needed for void restoration
   createdAt     DateTime     @default(now())
 
   @@index([invoiceId])
@@ -727,7 +727,7 @@ model Payment {
   customerId      String?
   customer        BusinessPartner?    @relation(fields: [customerId], references: [id])
   method          String
-  amount          Float
+  amount          Decimal             @db.Decimal(19, 4)
   mpesaRef        String?
   chequeNo        String?
   bankAccountId   String?
@@ -773,10 +773,10 @@ model Quotation {
   branch      Branch          @relation(fields: [branchId], references: [id])
   validUntil  DateTime?
   notes       String?
-  subTotal    Float           @default(0)
-  taxAmount   Float           @default(0)
-  discount    Float           @default(0)
-  total       Float           @default(0)
+  subTotal    Decimal         @default(0) @db.Decimal(19, 4)
+  taxAmount   Decimal         @default(0) @db.Decimal(19, 4)
+  discount    Decimal         @default(0) @db.Decimal(19, 4)
+  total       Decimal         @default(0) @db.Decimal(19, 4)
   invoiceId   String?
   lines       QuotationLine[]
   createdAt   DateTime        @default(now())
@@ -793,11 +793,11 @@ model QuotationLine {
   uom         UnitOfMeasure @relation(fields: [uomId], references: [id])
   uomFactor   Float         @default(1)
   qty         Float
-  unitPrice   Float
+  unitPrice   Decimal       @db.Decimal(19, 4)
   discount    Float         @default(0)
   taxRate     Float         @default(0)
-  taxAmount   Float         @default(0)
-  lineTotal   Float
+  taxAmount   Decimal       @default(0) @db.Decimal(19, 4)
+  lineTotal   Decimal       @db.Decimal(19, 4)
   createdAt   DateTime      @default(now())
 }
 
@@ -850,8 +850,8 @@ model CashierShift {
   till               Till?          @relation(fields: [tillId], references: [id])
   openedById         String?
   closedById         String?
-  openingBalance     Float          @default(0)
-  closingBalance     Float?
+  openingBalance     Decimal        @default(0) @db.Decimal(19, 4)
+  closingBalance     Decimal?       @db.Decimal(19, 4)
   status             String         @default("OPEN")
   notes              String?
   openedAt           DateTime       @default(now())
@@ -866,7 +866,7 @@ model CashierEntry {
   shift         CashierShift @relation(fields: [shiftId], references: [id])
   type          String
   method        String       @default("CASH")
-  amount        Float
+  amount        Decimal      @db.Decimal(19, 4)
   reference     String?
   description   String?
   createdAt     DateTime     @default(now())
@@ -884,7 +884,7 @@ model MpesaTransaction {
   checkoutRequestId String   @unique
   merchantRequestId String?
   phone             String
-  amount            Float
+  amount            Decimal  @db.Decimal(19, 4)
   invoiceId         String?
   status            String   @default("PENDING")
   mpesaRef          String?
@@ -903,16 +903,16 @@ model Asset {
   description        String?
   category           String    @default("Equipment")
   purchaseDate       DateTime
-  purchaseCost       Float
+  purchaseCost       Decimal   @db.Decimal(19, 4)
   usefulLifeYears    Int       @default(5)
   depreciationMethod String    @default("STRAIGHT_LINE")
-  salvageValue       Float     @default(0)
+  salvageValue       Decimal   @default(0) @db.Decimal(19, 4)
   location           String?
   serialNo           String?
   supplier           String?
   status             String    @default("ACTIVE")
   disposalDate       DateTime?
-  disposalValue      Float?
+  disposalValue      Decimal?  @db.Decimal(19, 4)
   notes              String?
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
@@ -929,7 +929,7 @@ model PDCheque {
   branch       Branch          @relation(fields: [branchId], references: [id])
   invoiceId    String?
   invoice      Invoice?        @relation(fields: [invoiceId], references: [id])
-  amount       Float
+  amount       Decimal         @db.Decimal(19, 4)
   chequeDate   DateTime
   bank         String?
   chequeNo     String?
@@ -953,8 +953,8 @@ model PaymentOnAccount {
   customer    BusinessPartner @relation(fields: [customerId], references: [id])
   branchId    String
   branch      Branch          @relation(fields: [branchId], references: [id])
-  amount      Float
-  remaining   Float
+  amount      Decimal         @db.Decimal(19, 4)
+  remaining   Decimal         @db.Decimal(19, 4)
   method      String
   date        DateTime        @default(now())
   mpesaRef    String?
@@ -972,7 +972,7 @@ model POAApplication {
   poa         PaymentOnAccount @relation(fields: [poaId], references: [id])
   invoiceId   String
   invoice     Invoice          @relation(fields: [invoiceId], references: [id])
-  amount      Float
+  amount      Decimal          @db.Decimal(19, 4)
   date        DateTime         @default(now())
   createdById String?
   createdBy   User?            @relation("POAApplicationCreatedBy", fields: [createdById], references: [id])

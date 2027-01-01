@@ -4,6 +4,7 @@ import prisma from "../lib/prisma";
 import { logAudit } from "../lib/audit";
 import { requireRole } from "../middleware/authenticate";
 import { r2, calcTotals } from "../lib/invoiceCalc";
+import { toN } from "../lib/decimal";
 
 const router = Router();
 
@@ -120,18 +121,19 @@ router.get("/statement/:customerId", async (req, res) => {
       const daysPastDue = inv.dueDate ? Math.floor((now.getTime() - inv.dueDate.getTime()) / 86400000) : null;
       return { ...inv, daysPastDue };
     });
-    const totalBalance = invoices.reduce((s, i) => s + i.balance, 0);
+    const totalBalance = invoices.reduce((s, i) => s + toN(i.balance), 0);
 
     // Aging by days (using dueDate)
     const aging = { current: 0, days30: 0, days60: 0, days90: 0, days90plus: 0 };
     for (const r of rows) {
-      if (r.balance <= 0) continue;
+      if (toN(r.balance) <= 0) continue;
       const d = r.daysPastDue ?? 0;
-      if (d <= 0) aging.current += r.balance;
-      else if (d <= 30) aging.days30 += r.balance;
-      else if (d <= 60) aging.days60 += r.balance;
-      else if (d <= 90) aging.days90 += r.balance;
-      else aging.days90plus += r.balance;
+      const bal = toN(r.balance);
+      if (d <= 0) aging.current += bal;
+      else if (d <= 30) aging.days30 += bal;
+      else if (d <= 60) aging.days60 += bal;
+      else if (d <= 90) aging.days90 += bal;
+      else aging.days90plus += bal;
     }
 
     // Aging by months (using invoice date)
@@ -144,17 +146,18 @@ router.get("/statement/:customerId", async (req, res) => {
     };
     const agingMonths = { current: 0, m1: 0, m2: 0, m3plus: 0 };
     for (const r of rows) {
-      if (r.balance <= 0) continue;
+      if (toN(r.balance) <= 0) continue;
       const invDate = new Date(r.date);
-      if (invDate >= startOfMonth(now, 0)) agingMonths.current += r.balance;
-      else if (invDate >= startOfMonth(now, 1) && invDate <= endOfMonth(now, 1)) agingMonths.m1 += r.balance;
-      else if (invDate >= startOfMonth(now, 2) && invDate <= endOfMonth(now, 2)) agingMonths.m2 += r.balance;
-      else agingMonths.m3plus += r.balance;
+      const bal = toN(r.balance);
+      if (invDate >= startOfMonth(now, 0)) agingMonths.current += bal;
+      else if (invDate >= startOfMonth(now, 1) && invDate <= endOfMonth(now, 1)) agingMonths.m1 += bal;
+      else if (invDate >= startOfMonth(now, 2) && invDate <= endOfMonth(now, 2)) agingMonths.m2 += bal;
+      else agingMonths.m3plus += bal;
     }
 
     // Totals for PD cheques and POA
-    const pdTotal = pdCheques.filter(c => c.status === "PENDING").reduce((s, c) => s + c.amount, 0);
-    const poaTotal = paymentsOnAccount.reduce((s, p) => s + p.remaining, 0);
+    const pdTotal = pdCheques.filter(c => c.status === "PENDING").reduce((s, c) => s + toN(c.amount), 0);
+    const poaTotal = paymentsOnAccount.reduce((s, p) => s + toN(p.remaining), 0);
 
     res.json({ customer, invoices: rows, totalBalance, aging, agingMonths, pdCheques, paymentsOnAccount, pdTotal, poaTotal });
   } catch (e: any) {
@@ -242,7 +245,7 @@ router.post("/", async (req, res) => {
   const itemMetaMap  = Object.fromEntries(itemMetas.map(i => [i.id, i]));
 
   for (const item of data.items) {
-    const avgCost = costMap[item.itemId] ?? 0;
+    const avgCost = toN(costMap[item.itemId]) ?? 0;
     const unitPricePerBase = item.unitPrice / (item.uomFactor ?? 1);
     if (avgCost > 0 && unitPricePerBase < avgCost * 0.999) {
       res.status(400).json({ error: `Price for "${nameMap[item.itemId] ?? item.itemId}" (KES ${item.unitPrice.toFixed(2)}) is below cost (KES ${(avgCost * (item.uomFactor ?? 1)).toFixed(2)})` });
@@ -406,7 +409,7 @@ router.post("/", async (req, res) => {
           if (remaining <= 0) break;
           const take = Math.min(batch.quantity, remaining);
           await tx.stockBatch.update({ where: { id: batch.id }, data: { quantity: batch.quantity - take } });
-          allocations.push({ batchNo: batch.batchNo, expiryDate: batch.expiryDate, quantity: take, costPrice: batch.costPrice });
+          allocations.push({ batchNo: batch.batchNo, expiryDate: batch.expiryDate, quantity: take, costPrice: toN(batch.costPrice) });
           remaining -= take;
         }
         if (allocations.length > 0 && invoiceItem) {
@@ -697,7 +700,7 @@ router.post("/:id/post", async (req, res) => {
         if (remaining <= 0) break;
         const take = Math.min(batch.quantity, remaining);
         await tx.stockBatch.update({ where: { id: batch.id }, data: { quantity: batch.quantity - take } });
-        allocations.push({ batchNo: batch.batchNo, expiryDate: batch.expiryDate, quantity: take, costPrice: batch.costPrice });
+        allocations.push({ batchNo: batch.batchNo, expiryDate: batch.expiryDate, quantity: take, costPrice: toN(batch.costPrice) });
         remaining -= take;
       }
       if (allocations.length > 0) {
