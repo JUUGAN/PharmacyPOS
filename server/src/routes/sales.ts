@@ -392,7 +392,7 @@ router.post("/", async (req, res) => {
           select: { id: true },
         });
         let remaining = baseQty;
-        const allocations: { batchNo: string; expiryDate: Date | null; quantity: number }[] = [];
+        const allocations: { batchNo: string; expiryDate: Date | null; quantity: number; costPrice: number }[] = [];
         const batches = await tx.stockBatch.findMany({
           where: {
             itemId: line.itemId,
@@ -406,7 +406,7 @@ router.post("/", async (req, res) => {
           if (remaining <= 0) break;
           const take = Math.min(batch.quantity, remaining);
           await tx.stockBatch.update({ where: { id: batch.id }, data: { quantity: batch.quantity - take } });
-          allocations.push({ batchNo: batch.batchNo, expiryDate: batch.expiryDate, quantity: take });
+          allocations.push({ batchNo: batch.batchNo, expiryDate: batch.expiryDate, quantity: take, costPrice: batch.costPrice });
           remaining -= take;
         }
         if (allocations.length > 0 && invoiceItem) {
@@ -426,6 +426,7 @@ router.post("/", async (req, res) => {
               batchNo: a.batchNo,
               expiryDate: a.expiryDate,
               quantity: a.quantity,
+              costPrice: a.costPrice,
             })),
           });
         }
@@ -498,39 +499,64 @@ router.post("/:id/payment", async (req, res) => {
   });
   const body = schema.parse(req.body);
 
-  const invoice = await prisma.invoice.findUniqueOrThrow({ where: { id: req.params.id } });
-  if (invoice.status === "VOID") { res.status(400).json({ error: "Cannot receive payment on a voided invoice" }); return; }
-  if (invoice.balance <= 0) { res.status(400).json({ error: "Invoice is already fully paid" }); return; }
-  if (body.amount > invoice.balance + 0.001) { res.status(400).json({ error: `Payment amount (${body.amount}) exceeds outstanding balance (${invoice.balance.toFixed(2)})` }); return; }
+  // Validate status before entering the transaction (isReversal-style: these
+  // fields never change once set, so reading them outside is safe).
+  const invoiceHeader = await prisma.invoice.findUniqueOrThrow({
+    where: { id: req.params.id },
+    select: { id: true, status: true, total: true, customerId: true },
+  });
+  if (invoiceHeader.status === "VOID") { res.status(400).json({ error: "Cannot receive payment on a voided invoice" }); return; }
 
+  // All balance arithmetic and the payment + invoice update run in ONE
+  // serialisable-equivalent transaction so concurrent POST requests can't
+  // both read the same balance, both pass the check, and both succeed.
   const [{ nextval: paySeq }] = await prisma.$queryRaw<[{ nextval: bigint }]>`SELECT nextval('payment_no_seq')`;
-  const payment = await prisma.payment.create({
-    data: {
-      paymentNo: `PAY-${String(Number(paySeq)).padStart(7, "0")}`,
-      invoiceId: invoice.id,
-      customerId: invoice.customerId ?? undefined,
-      method: body.method,
-      amount: body.amount,
-      mpesaRef: body.mpesaRef,
-      chequeNo: body.chequeNo,
-      bankRef: body.bankRef,
-      insuranceId: body.insuranceId,
-      claimNo: body.claimNo,
-      memberNo: body.memberNo,
-      policyNo: body.policyNo,
-      notes: body.notes,
-    },
+
+  const result = await prisma.$transaction(async (tx) => {
+    // Re-read the invoice inside the transaction; Prisma's interactive
+    // transactions use PostgreSQL's READ COMMITTED isolation, so we lock
+    // the row explicitly with a raw SELECT ... FOR UPDATE to prevent
+    // concurrent payments from reading a stale balance.
+    const inv = await tx.$queryRaw<Array<{ id: string; total: number; paid: number; balance: number }>>`
+      SELECT id, total, paid, balance FROM "Invoice" WHERE id = ${invoiceHeader.id} FOR UPDATE
+    `;
+    const locked = inv[0];
+    if (locked.balance <= 0.001) return { error: "Invoice is already fully paid", status: 400 };
+    if (body.amount > locked.balance + 0.001) {
+      return { error: `Payment amount (${body.amount}) exceeds outstanding balance (${locked.balance.toFixed(2)})`, status: 400 };
+    }
+
+    const payment = await tx.payment.create({
+      data: {
+        paymentNo: `PAY-${String(Number(paySeq)).padStart(7, "0")}`,
+        invoiceId: invoiceHeader.id,
+        customerId: invoiceHeader.customerId ?? undefined,
+        method: body.method,
+        amount: body.amount,
+        mpesaRef: body.mpesaRef,
+        chequeNo: body.chequeNo,
+        bankRef: body.bankRef,
+        insuranceId: body.insuranceId,
+        claimNo: body.claimNo,
+        memberNo: body.memberNo,
+        policyNo: body.policyNo,
+        notes: body.notes,
+      },
+    });
+
+    const newPaid = r2(locked.paid + body.amount);
+    const newBalance = r2(Math.max(0, locked.total - newPaid));
+    const paymentStatus = newBalance <= 0.001 ? "PAID" : "PARTIAL";
+    await tx.invoice.update({
+      where: { id: invoiceHeader.id },
+      data: { paid: newPaid, balance: newBalance, paymentStatus },
+    });
+
+    return { payment, paymentStatus, paid: newPaid, balance: newBalance, status: 201 };
   });
 
-  const newPaid = invoice.paid + body.amount;
-  const newBalance = invoice.total - newPaid;
-  const paymentStatus = newBalance <= 0.001 ? "PAID" : "PARTIAL";
-  await prisma.invoice.update({
-    where: { id: invoice.id },
-    data: { paid: newPaid, balance: Math.max(0, newBalance), paymentStatus },
-  });
-
-  res.status(201).json({ payment, paymentStatus, paid: newPaid, balance: Math.max(0, newBalance) });
+  if ("error" in result) { res.status(result.status).json({ error: result.error }); return; }
+  res.status(201).json({ payment: result.payment, paymentStatus: result.paymentStatus, paid: result.paid, balance: result.balance });
 });
 
 // ─── Void invoice — MANAGER or above, mandatory reason ───────────────────────
@@ -545,6 +571,12 @@ router.post("/:id/void", requireRole("SUPER_ADMIN", "ADMIN", "BUSINESS_ADMIN", "
   });
 
   if (invoice.status === "VOID") { res.status(400).json({ error: "Invoice already voided" }); return; }
+  // Paid invoices must go through a credit note; voiding a paid invoice would
+  // remove the outstanding balance without reversing the actual money movement.
+  if (invoice.paymentStatus === "PAID") {
+    res.status(400).json({ error: "Cannot void a fully paid invoice — issue a credit note instead" });
+    return;
+  }
   if (["DRAFT", "HELD"].includes(invoice.status)) {
     // Drafts/held have no stock deduction — just cancel them
     await prisma.invoice.update({ where: { id: invoice.id }, data: { status: "VOID", notes: (invoice.notes ? invoice.notes + " | " : "") + `VOID: ${reason}` } });
@@ -553,20 +585,68 @@ router.post("/:id/void", requireRole("SUPER_ADMIN", "ADMIN", "BUSINESS_ADMIN", "
     return;
   }
 
+  // Restore stock to the exact batches originally consumed (FEFO trace).
+  // Group allocations by (itemId, warehouseId, batchNo, expiryDate, costPrice)
+  // so we can upsert each original batch entry back.
+  const allocations = await prisma.invoiceBatchAllocation.findMany({
+    where: { invoiceId },
+  });
+
   await prisma.$transaction(async (tx) => {
-    const wh = await tx.warehouse.findFirst({ where: { branchId: invoice.branchId, isDefault: true } });
-    if (wh) {
-      for (const line of invoice.items) {
-        const baseQty = r2(line.quantity * (line.uomFactor ?? 1));
-        const existing = await tx.stockBatch.findFirst({ where: { itemId: line.itemId, warehouseId: wh.id, batchNo: "VOID-RET" } });
+    if (allocations.length > 0) {
+      for (const alloc of allocations) {
+        // Allocations created without a warehouse (edge case) are skipped —
+        // we cannot restore to a specific StockBatch without a warehouseId.
+        if (!alloc.warehouseId) continue;
+        const whId = alloc.warehouseId;
+
+        const existing = await tx.stockBatch.findFirst({
+          where: { itemId: alloc.itemId, warehouseId: whId, batchNo: alloc.batchNo },
+        });
         if (existing) {
-          await tx.stockBatch.update({ where: { id: existing.id }, data: { quantity: { increment: baseQty } } });
+          await tx.stockBatch.update({ where: { id: existing.id }, data: { quantity: { increment: alloc.quantity } } });
         } else {
-          await tx.stockBatch.create({ data: { batchNo: "VOID-RET", itemId: line.itemId, warehouseId: wh.id, quantity: baseQty, costPrice: 0 } });
+          // Batch was fully consumed — recreate it with the original cost and expiry
+          await tx.stockBatch.create({
+            data: {
+              batchNo: alloc.batchNo,
+              itemId: alloc.itemId,
+              warehouseId: whId,
+              quantity: alloc.quantity,
+              costPrice: alloc.costPrice,
+              expiryDate: alloc.expiryDate,
+            },
+          });
         }
         await tx.stockMovement.create({
-          data: { type: "VOID", itemId: line.itemId, warehouseId: wh.id, quantity: baseQty, reference: invoice.invoiceNo, notes: `Void: ${reason}`, userId },
+          data: {
+            type: "VOID",
+            itemId: alloc.itemId,
+            warehouseId: whId,
+            quantity: alloc.quantity,
+            reference: invoice.invoiceNo,
+            notes: `Void: ${reason} (batch ${alloc.batchNo})`,
+            userId,
+          },
         });
+      }
+    } else {
+      // Fallback for invoices posted before batch allocation was introduced:
+      // restore line totals to a VOID-RET holding batch so stock is not lost
+      const wh = await tx.warehouse.findFirst({ where: { branchId: invoice.branchId, isDefault: true } });
+      if (wh) {
+        for (const line of invoice.items) {
+          const baseQty = r2(line.quantity * (line.uomFactor ?? 1));
+          const existing = await tx.stockBatch.findFirst({ where: { itemId: line.itemId, warehouseId: wh.id, batchNo: "VOID-RET" } });
+          if (existing) {
+            await tx.stockBatch.update({ where: { id: existing.id }, data: { quantity: { increment: baseQty } } });
+          } else {
+            await tx.stockBatch.create({ data: { batchNo: "VOID-RET", itemId: line.itemId, warehouseId: wh.id, quantity: baseQty, costPrice: 0 } });
+          }
+          await tx.stockMovement.create({
+            data: { type: "VOID", itemId: line.itemId, warehouseId: wh.id, quantity: baseQty, reference: invoice.invoiceNo, notes: `Void (legacy): ${reason}`, userId },
+          });
+        }
       }
     }
     await tx.invoice.update({
@@ -608,7 +688,7 @@ router.post("/:id/post", async (req, res) => {
         }
       }
       let remaining = baseQty;
-      const allocations: { batchNo: string; expiryDate: Date | null; quantity: number }[] = [];
+      const allocations: { batchNo: string; expiryDate: Date | null; quantity: number; costPrice: number }[] = [];
       const batches = await tx.stockBatch.findMany({
         where: { itemId: line.itemId, quantity: { gt: 0 }, ...(wh ? { warehouseId: wh.id } : {}), OR: [{ expiryDate: null }, { expiryDate: { gt: now } }] },
         orderBy: { expiryDate: "asc" },
@@ -617,7 +697,7 @@ router.post("/:id/post", async (req, res) => {
         if (remaining <= 0) break;
         const take = Math.min(batch.quantity, remaining);
         await tx.stockBatch.update({ where: { id: batch.id }, data: { quantity: batch.quantity - take } });
-        allocations.push({ batchNo: batch.batchNo, expiryDate: batch.expiryDate, quantity: take });
+        allocations.push({ batchNo: batch.batchNo, expiryDate: batch.expiryDate, quantity: take, costPrice: batch.costPrice });
         remaining -= take;
       }
       if (allocations.length > 0) {
@@ -635,6 +715,7 @@ router.post("/:id/post", async (req, res) => {
             batchNo: a.batchNo,
             expiryDate: a.expiryDate,
             quantity: a.quantity,
+            costPrice: a.costPrice,
           })),
         });
       }

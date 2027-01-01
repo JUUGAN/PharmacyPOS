@@ -710,6 +710,7 @@ model InvoiceBatchAllocation {
   batchNo       String
   expiryDate    DateTime?
   quantity      Float        // base unit (PCS) quantity taken from this batch
+  costPrice     Float        @default(0) // batch cost at time of sale — needed for void restoration
   createdAt     DateTime     @default(now())
 
   @@index([invoiceId])
