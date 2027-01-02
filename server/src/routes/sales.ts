@@ -228,24 +228,32 @@ router.post("/", async (req, res) => {
   // Block selling below average cost price
   const itemIds = data.items.map(i => i.itemId);
   const sellingWh = await prisma.warehouse.findFirst({ where: { branchId: data.branchId, isDefault: true } });
-  const [costBatches] = await Promise.all([
-    prisma.stockBatch.groupBy({
-      by: ["itemId"],
+  const [costBatchRaw, itemMetas] = await Promise.all([
+    // Fetch per-batch cost and quantity so we can compute the true weighted moving average.
+    // Each batch's costPrice is already the running WAVG stored at batch-entry time (inventory.ts).
+    // A simple _avg would give equal weight to a batch of 1 and a batch of 1000 — wrong.
+    prisma.stockBatch.findMany({
       where: { itemId: { in: itemIds }, quantity: { gt: 0 }, ...(sellingWh ? { warehouseId: sellingWh.id } : {}) },
-      _avg: { costPrice: true },
+      select: { itemId: true, quantity: true, costPrice: true },
+    }),
+    prisma.item.findMany({
+      where: { id: { in: itemIds } },
+      select: { id: true, name: true, isControlled: true, requirePrescription: true, interactionWarning: true },
     }),
   ]);
-  const costMap = Object.fromEntries(costBatches.map(b => [b.itemId, b._avg.costPrice ?? 0]));
-  // Fetch full item details for controlled/prescription checks
-  const itemMetas = await prisma.item.findMany({
-    where: { id: { in: itemIds } },
-    select: { id: true, name: true, isControlled: true, requirePrescription: true, interactionWarning: true },
-  });
+  // WAVG = SUM(qty × costPrice) / SUM(qty)  per item, in the selling warehouse
+  const costMap: Record<string, number> = {};
+  for (const id of itemIds) {
+    const batches = costBatchRaw.filter(b => b.itemId === id);
+    const totalQty  = batches.reduce((s, b) => s + b.quantity, 0);
+    const totalCost = batches.reduce((s, b) => s + b.quantity * toN(b.costPrice), 0);
+    costMap[id] = totalQty > 0 ? totalCost / totalQty : 0;
+  }
   const nameMap      = Object.fromEntries(itemMetas.map(i => [i.id, i.name]));
   const itemMetaMap  = Object.fromEntries(itemMetas.map(i => [i.id, i]));
 
   for (const item of data.items) {
-    const avgCost = toN(costMap[item.itemId]) ?? 0;
+    const avgCost = costMap[item.itemId] ?? 0;
     const unitPricePerBase = item.unitPrice / (item.uomFactor ?? 1);
     if (avgCost > 0 && unitPricePerBase < avgCost * 0.999) {
       res.status(400).json({ error: `Price for "${nameMap[item.itemId] ?? item.itemId}" (KES ${item.unitPrice.toFixed(2)}) is below cost (KES ${(avgCost * (item.uomFactor ?? 1)).toFixed(2)})` });
