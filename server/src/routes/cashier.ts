@@ -207,36 +207,47 @@ router.post("/invoices/:id/collect", async (req, res) => {
     })).min(1),
   }).parse(req.body);
 
-  const invoice = await prisma.invoice.findUniqueOrThrow({ where: { id: req.params.id } });
-  const totalCollected = data.payments.reduce((s, p) => s + p.amount, 0);
-
-  // Reject overpayment — change must be handled by the cashier, not persisted as negative balance
-  if (totalCollected > toN(invoice.balance) + 0.001) {
-    res.status(400).json({
-      error: `Payment total (KES ${totalCollected.toFixed(2)}) exceeds outstanding balance (KES ${toN(invoice.balance).toFixed(2)})`,
-    });
+  const invoiceHeader = await prisma.invoice.findUniqueOrThrow({
+    where: { id: req.params.id },
+    select: { id: true, status: true, branchId: true },
+  });
+  if (invoiceHeader.status === "VOID") {
+    res.status(400).json({ error: "Cannot collect payment on a voided invoice" });
     return;
   }
 
-  const newPaid = toN(invoice.paid) + totalCollected;
-  const newBalance = Math.max(0, toN(invoice.total) - newPaid);
-  const paymentStatus = newPaid >= toN(invoice.total) - 0.001 ? "PAID" : newPaid > 0 ? "PARTIAL" : "UNPAID";
-
+  // E: All balance arithmetic and writes run inside one transaction.
+  // Balance is re-read with SELECT ... FOR UPDATE so two concurrent collections
+  // cannot both read the same stale balance and both succeed.
   const result = await prisma.$transaction(async tx => {
-    // Find the open shift inside the transaction to avoid TOCTOU race
+    const locked = (await tx.$queryRaw<Array<{
+      id: string; total: number; paid: number; balance: number; customerId: string | null; invoiceNo: string;
+    }>>`SELECT id, total, paid, balance, "customerId", "invoiceNo" FROM "Invoice" WHERE id = ${invoiceHeader.id} FOR UPDATE`)[0];
+
+    const totalCollected = data.payments.reduce((s, p) => s + p.amount, 0);
+    if (totalCollected > Number(locked.balance) + 0.001) {
+      return { error: `Payment total (KES ${totalCollected.toFixed(2)}) exceeds outstanding balance (KES ${Number(locked.balance).toFixed(2)})`, status: 400 as const };
+    }
+
+    const newPaid = Number(locked.paid) + totalCollected;
+    const newBalance = Math.max(0, Number(locked.total) - newPaid);
+    const paymentStatus = newPaid >= Number(locked.total) - 0.001 ? "PAID" : newPaid > 0 ? "PARTIAL" : "UNPAID";
+
+    // F: Scope to the calling user's own open shift so payment lands in the right till
     const openShift = await tx.cashierShift.findFirst({
-      where: { status: "OPEN", branchId: invoice.branchId },
+      where: userId
+        ? { status: "OPEN", branchId: invoiceHeader.branchId, openedById: userId }
+        : { status: "OPEN", branchId: invoiceHeader.branchId },
       orderBy: { openedAt: "desc" },
     });
 
     for (const p of data.payments) {
-      // nextval is atomic — safe under concurrent requests
       const [{ nextval: seq }] = await tx.$queryRaw<[{ nextval: bigint }]>`SELECT nextval('payment_no_seq')`;
       await tx.payment.create({
         data: {
           paymentNo: `PAY-${String(Number(seq)).padStart(7, "0")}`,
-          invoiceId: invoice.id,
-          customerId: invoice.customerId,
+          invoiceId: locked.id,
+          customerId: locked.customerId,
           method: p.method,
           amount: p.amount,
           mpesaRef: p.reference,
@@ -251,17 +262,18 @@ router.post("/invoices/:id/collect", async (req, res) => {
             method: p.method,
             amount: p.amount,
             reference: p.reference,
-            description: `Invoice ${invoice.invoiceNo}`,
+            description: `Invoice ${locked.invoiceNo}`,
             createdById: userId ?? null,
           },
         });
       }
     }
     return tx.invoice.update({
-      where: { id: invoice.id },
+      where: { id: locked.id },
       data: { paid: newPaid, balance: newBalance, paymentStatus },
     });
   });
+  if (result && "error" in result) { res.status(result.status).json({ error: result.error }); return; }
   res.json(result);
 });
 

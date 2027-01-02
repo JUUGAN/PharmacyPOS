@@ -269,6 +269,12 @@ router.post("/", async (req, res) => {
   const isSave = data.draft || data.held; // DRAFT or HELD — no stock deduction, no payments
   const invoiceStatus = data.held ? "HELD" : data.draft ? "DRAFT" : "POSTED";
 
+  // A: Require a default warehouse for any posted sale — prevents stock leaking across branches
+  if (!isSave && !sellingWh) {
+    res.status(400).json({ error: "This branch has no default warehouse configured. Cannot post a sale." });
+    return;
+  }
+
   // Validate payment does not exceed invoice total (only for immediate POST)
   const paid = isSave ? 0 : (data.payments ?? []).reduce((s, p) => s + p.amount, 0);
   if (!isSave && paid > total + 0.001) {
@@ -305,22 +311,31 @@ router.post("/", async (req, res) => {
         total,
         paid,
         balance: total - paid,
-        items: {
-          create: lines.map(l => ({
-            itemId: l.itemId,
-            uomId: l.uomId || null,
-            uomFactor: l.uomFactor ?? 1,
-            quantity: l.quantity,
-            unitPrice: l.unitPrice,
-            discount: l.discount ?? 0,
-            taxRate: l.taxRate ?? 0,
-            taxAmount: l.taxAmount,
-            lineTotal: l.lineTotal,
-            batchNo: l.batchNo,
-          })),
-        },
       },
     });
+    // C: Create invoice items one-by-one to capture IDs in line order.
+    // A nested bulk create would need a follow-up findFirst by itemId, which
+    // assigns both allocations to the first row when the same item appears twice.
+    const invoiceItemIds: string[] = [];
+    for (const l of lines) {
+      const ii = await tx.invoiceItem.create({
+        data: {
+          invoiceId: inv.id,
+          itemId: l.itemId,
+          uomId: l.uomId || null,
+          uomFactor: l.uomFactor ?? 1,
+          quantity: l.quantity,
+          unitPrice: l.unitPrice,
+          discount: l.discount ?? 0,
+          taxRate: l.taxRate ?? 0,
+          taxAmount: l.taxAmount,
+          lineTotal: l.lineTotal,
+          batchNo: l.batchNo,
+        },
+        select: { id: true },
+      });
+      invoiceItemIds.push(ii.id);
+    }
     if (!isSave) {
       // ── Payments ────────────────────────────────────────────────────────────
       if (data.payments?.length) {
@@ -369,9 +384,11 @@ router.post("/", async (req, res) => {
         }
       }
       // ── Stock deduction: FEFO + warehouse scope ──────────────────────────────
-      const wh = sellingWh;
+      const wh = sellingWh!; // guaranteed non-null by the guard above
       const now = new Date();
-      for (const line of lines) {
+      for (let li = 0; li < lines.length; li++) {
+        const line = lines[li];
+        const invoiceItemId = invoiceItemIds[li]; // C: index-matched, no findFirst needed
         const baseQty = line.quantity * (line.uomFactor ?? 1);
         const itemMeta = await tx.item.findUnique({ where: { id: line.itemId }, select: { isInventoryItem: true, name: true } });
         if (itemMeta?.isInventoryItem !== false) {
@@ -379,7 +396,7 @@ router.post("/", async (req, res) => {
             where: {
               itemId: line.itemId,
               quantity: { gt: 0 },
-              ...(wh ? { warehouseId: wh.id } : {}),
+              warehouseId: wh.id,
               OR: [{ expiryDate: null }, { expiryDate: { gt: now } }],
             },
             _sum: { quantity: true },
@@ -390,42 +407,45 @@ router.post("/", async (req, res) => {
           }
         }
         // ── FEFO batch allocation — record every batch consumed ─────────────
-        const invoiceItem = await tx.invoiceItem.findFirst({
-          where: { invoiceId: inv.id, itemId: line.itemId },
-          select: { id: true },
-        });
         let remaining = baseQty;
         const allocations: { batchNo: string; expiryDate: Date | null; quantity: number; costPrice: number }[] = [];
         const batches = await tx.stockBatch.findMany({
           where: {
             itemId: line.itemId,
             quantity: { gt: 0 },
-            ...(wh ? { warehouseId: wh.id } : {}),
+            warehouseId: wh.id,
             OR: [{ expiryDate: null }, { expiryDate: { gt: now } }],
           },
           orderBy: { expiryDate: "asc" }, // FEFO
         });
+        // D: Honour manual batch selection — move requested batch to the front
+        if (line.batchNo) {
+          batches.sort((a, b) => (a.batchNo === line.batchNo ? -1 : b.batchNo === line.batchNo ? 1 : 0));
+        }
         for (const batch of batches) {
           if (remaining <= 0) break;
           const take = Math.min(batch.quantity, remaining);
-          await tx.stockBatch.update({ where: { id: batch.id }, data: { quantity: batch.quantity - take } });
+          // B: Atomic conditional decrement — prevents concurrent sales from overselling the same batch
+          const deducted = await tx.stockBatch.updateMany({
+            where: { id: batch.id, quantity: { gte: take } },
+            data: { quantity: { decrement: take } },
+          });
+          if (deducted.count === 0) throw new Error(`Concurrent sale on batch ${batch.batchNo} — please retry`);
           allocations.push({ batchNo: batch.batchNo, expiryDate: batch.expiryDate, quantity: take, costPrice: toN(batch.costPrice) });
           remaining -= take;
         }
-        if (allocations.length > 0 && invoiceItem) {
-          // Set the primary batch on the line (first expiry = soonest) for display
+        if (allocations.length > 0) {
           const first = allocations[0];
           await tx.invoiceItem.update({
-            where: { id: invoiceItem.id },
+            where: { id: invoiceItemId },
             data: { batchNo: first.batchNo, batchQty: allocations.reduce((s, a) => s + a.quantity, 0), expiryDate: first.expiryDate },
           });
-          // Write full per-batch allocation records
           await tx.invoiceBatchAllocation.createMany({
             data: allocations.map(a => ({
               invoiceId: inv.id,
-              invoiceItemId: invoiceItem.id,
+              invoiceItemId,
               itemId: line.itemId,
-              warehouseId: wh?.id ?? null,
+              warehouseId: wh.id,
               batchNo: a.batchNo,
               expiryDate: a.expiryDate,
               quantity: a.quantity,
@@ -433,44 +453,34 @@ router.post("/", async (req, res) => {
             })),
           });
         }
-        if (wh) {
-          await tx.stockMovement.create({
-            data: { type: "SALE", itemId: line.itemId, warehouseId: wh.id, quantity: -baseQty, reference: invoiceNo, userId: req.user?.userId },
-          });
-        }
+        await tx.stockMovement.create({
+          data: { type: "SALE", itemId: line.itemId, warehouseId: wh.id, quantity: -baseQty, reference: invoiceNo, userId: req.user?.userId },
+        });
       }
-    }
-    return inv;
-  });
-
-  // Record controlled drug dispensing — fire-and-forget, non-blocking
-  if (!isSave) {
-    const controlledLines = data.items.filter(i => itemMetaMap[i.itemId]?.isControlled);
-    if (controlledLines.length > 0) {
-      void Promise.all(controlledLines.map(line =>
-        prisma.controlledDrugLog.create({
+      // H: Controlled drug audit log — transactional; sale must not commit without it
+      const controlledLines = data.items.filter(i => itemMetaMap[i.itemId]?.isControlled);
+      for (const cdLine of controlledLines) {
+        await tx.controlledDrugLog.create({
           data: {
-            invoiceId: invoice.id,
-            itemId: line.itemId,
+            invoiceId: inv.id,
+            itemId: cdLine.itemId,
             patientId: data.patientId ?? null,
             prescriptionNo: data.prescriptionNo ?? data.prescriptionId ?? "N/A",
-            quantity: line.quantity,
+            quantity: cdLine.quantity,
             pharmacistId: userId ?? null,
             branchId: data.branchId,
           },
-        }).catch(e => console.warn("[ControlledDrugLog] Write failed:", e.message))
-      ));
+        });
+      }
+      // I: eTIMS compliance outbox — same transaction so the invoice cannot commit without it
+      await tx.etrSubmission.upsert({
+        where:  { invoiceId: inv.id },
+        create: { invoiceId: inv.id, status: "PENDING" },
+        update: { status: "PENDING", errorMsg: null },
+      });
     }
-  }
-
-  // Write ETR outbox record synchronously (PENDING) — background worker submits to KRA eTIMS
-  if (!isSave) {
-    prisma.etrSubmission.upsert({
-      where:  { invoiceId: invoice.id },
-      create: { invoiceId: invoice.id, status: "PENDING" },
-      update: { status: "PENDING", errorMsg: null },
-    }).catch(e => console.warn("[ETR] Outbox write failed:", e.message));
-  }
+    return inv;
+  });
 
   // Re-fetch so the response includes batch data written by the FIFO updateMany
   const freshInvoice = await prisma.invoice.findUniqueOrThrow({
@@ -574,10 +584,10 @@ router.post("/:id/void", requireRole("SUPER_ADMIN", "ADMIN", "BUSINESS_ADMIN", "
   });
 
   if (invoice.status === "VOID") { res.status(400).json({ error: "Invoice already voided" }); return; }
-  // Paid invoices must go through a credit note; voiding a paid invoice would
-  // remove the outstanding balance without reversing the actual money movement.
-  if (invoice.paymentStatus === "PAID") {
-    res.status(400).json({ error: "Cannot void a fully paid invoice — issue a credit note instead" });
+  // J: Any payment — full or partial — must be reversed via a credit note, not a void.
+  // Voiding a partially-paid invoice would restore stock but leave orphaned payment records.
+  if (toN(invoice.paid) > 0) {
+    res.status(400).json({ error: "Cannot void an invoice that has received payment — issue a credit note instead" });
     return;
   }
   if (["DRAFT", "HELD"].includes(invoice.status)) {
@@ -674,6 +684,11 @@ router.post("/:id/post", async (req, res) => {
   }
 
   const wh = await prisma.warehouse.findFirst({ where: { branchId: invoice.branchId, isDefault: true } });
+  // A: Require a default warehouse before touching stock
+  if (!wh) {
+    res.status(400).json({ error: "This branch has no default warehouse configured." });
+    return;
+  }
   const now = new Date();
 
   await prisma.$transaction(async (tx) => {
@@ -682,7 +697,7 @@ router.post("/:id/post", async (req, res) => {
       const itemMeta = await tx.item.findUnique({ where: { id: line.itemId }, select: { isInventoryItem: true, name: true } });
       if (itemMeta?.isInventoryItem !== false) {
         const stock = await tx.stockBatch.aggregate({
-          where: { itemId: line.itemId, quantity: { gt: 0 }, ...(wh ? { warehouseId: wh.id } : {}), OR: [{ expiryDate: null }, { expiryDate: { gt: now } }] },
+          where: { itemId: line.itemId, quantity: { gt: 0 }, warehouseId: wh.id, OR: [{ expiryDate: null }, { expiryDate: { gt: now } }] },
           _sum: { quantity: true },
         });
         const available = stock._sum.quantity ?? 0;
@@ -693,13 +708,22 @@ router.post("/:id/post", async (req, res) => {
       let remaining = baseQty;
       const allocations: { batchNo: string; expiryDate: Date | null; quantity: number; costPrice: number }[] = [];
       const batches = await tx.stockBatch.findMany({
-        where: { itemId: line.itemId, quantity: { gt: 0 }, ...(wh ? { warehouseId: wh.id } : {}), OR: [{ expiryDate: null }, { expiryDate: { gt: now } }] },
+        where: { itemId: line.itemId, quantity: { gt: 0 }, warehouseId: wh.id, OR: [{ expiryDate: null }, { expiryDate: { gt: now } }] },
         orderBy: { expiryDate: "asc" },
       });
+      // D: Honour manual batch selection — move requested batch to the front
+      if (line.batchNo) {
+        batches.sort((a, b) => (a.batchNo === line.batchNo ? -1 : b.batchNo === line.batchNo ? 1 : 0));
+      }
       for (const batch of batches) {
         if (remaining <= 0) break;
         const take = Math.min(batch.quantity, remaining);
-        await tx.stockBatch.update({ where: { id: batch.id }, data: { quantity: batch.quantity - take } });
+        // B: Atomic conditional decrement — prevents concurrent stock overselling
+        const deducted = await tx.stockBatch.updateMany({
+          where: { id: batch.id, quantity: { gte: take } },
+          data: { quantity: { decrement: take } },
+        });
+        if (deducted.count === 0) throw new Error(`Concurrent update on batch ${batch.batchNo} — please retry`);
         allocations.push({ batchNo: batch.batchNo, expiryDate: batch.expiryDate, quantity: take, costPrice: toN(batch.costPrice) });
         remaining -= take;
       }
@@ -714,7 +738,7 @@ router.post("/:id/post", async (req, res) => {
             invoiceId: invoice.id,
             invoiceItemId: line.id,
             itemId: line.itemId,
-            warehouseId: wh?.id ?? null,
+            warehouseId: wh.id,
             batchNo: a.batchNo,
             expiryDate: a.expiryDate,
             quantity: a.quantity,
@@ -722,11 +746,9 @@ router.post("/:id/post", async (req, res) => {
           })),
         });
       }
-      if (wh) {
-        await tx.stockMovement.create({
-          data: { type: "SALE", itemId: line.itemId, warehouseId: wh.id, quantity: -baseQty, reference: invoice.invoiceNo, userId },
-        });
-      }
+      await tx.stockMovement.create({
+        data: { type: "SALE", itemId: line.itemId, warehouseId: wh.id, quantity: -baseQty, reference: invoice.invoiceNo, userId },
+      });
     }
     await tx.invoice.update({ where: { id: invoice.id }, data: { status: "POSTED" } });
   });
