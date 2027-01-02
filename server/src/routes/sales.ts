@@ -3,7 +3,7 @@ import { z } from "zod";
 import prisma from "../lib/prisma";
 import { logAudit } from "../lib/audit";
 import { requireRole } from "../middleware/authenticate";
-import { r2, calcTotals } from "../lib/invoiceCalc";
+import { r2, calcTotals, computeWavg, honourManualBatch } from "../lib/invoiceCalc";
 import { toN } from "../lib/decimal";
 
 const router = Router();
@@ -229,9 +229,8 @@ router.post("/", async (req, res) => {
   const itemIds = data.items.map(i => i.itemId);
   const sellingWh = await prisma.warehouse.findFirst({ where: { branchId: data.branchId, isDefault: true } });
   const [costBatchRaw, itemMetas] = await Promise.all([
-    // Fetch per-batch cost and quantity so we can compute the true weighted moving average.
-    // Each batch's costPrice is already the running WAVG stored at batch-entry time (inventory.ts).
-    // A simple _avg would give equal weight to a batch of 1 and a batch of 1000 — wrong.
+    // Fetch per-batch cost + quantity so computeWavg can weight correctly.
+    // Each batch's costPrice is the running WAVG stored at receipt time (inventory.ts).
     prisma.stockBatch.findMany({
       where: { itemId: { in: itemIds }, quantity: { gt: 0 }, ...(sellingWh ? { warehouseId: sellingWh.id } : {}) },
       select: { itemId: true, quantity: true, costPrice: true },
@@ -241,13 +240,12 @@ router.post("/", async (req, res) => {
       select: { id: true, name: true, isControlled: true, requirePrescription: true, interactionWarning: true },
     }),
   ]);
-  // WAVG = SUM(qty × costPrice) / SUM(qty)  per item, in the selling warehouse
+  // WAVG = SUM(qty × costPrice) / SUM(qty) per item — see computeWavg in invoiceCalc.ts
   const costMap: Record<string, number> = {};
   for (const id of itemIds) {
-    const batches = costBatchRaw.filter(b => b.itemId === id);
-    const totalQty  = batches.reduce((s, b) => s + b.quantity, 0);
-    const totalCost = batches.reduce((s, b) => s + b.quantity * toN(b.costPrice), 0);
-    costMap[id] = totalQty > 0 ? totalCost / totalQty : 0;
+    costMap[id] = computeWavg(
+      costBatchRaw.filter(b => b.itemId === id).map(b => ({ quantity: b.quantity, costPrice: toN(b.costPrice) }))
+    );
   }
   const nameMap      = Object.fromEntries(itemMetas.map(i => [i.id, i.name]));
   const itemMetaMap  = Object.fromEntries(itemMetas.map(i => [i.id, i]));
@@ -427,10 +425,8 @@ router.post("/", async (req, res) => {
           orderBy: { expiryDate: "asc" }, // FEFO
         });
         // D: Honour manual batch selection — move requested batch to the front
-        if (line.batchNo) {
-          batches.sort((a, b) => (a.batchNo === line.batchNo ? -1 : b.batchNo === line.batchNo ? 1 : 0));
-        }
-        for (const batch of batches) {
+        const sortedBatches = honourManualBatch(batches, line.batchNo);
+        for (const batch of sortedBatches) {
           if (remaining <= 0) break;
           const take = Math.min(batch.quantity, remaining);
           // B: Atomic conditional decrement — prevents concurrent sales from overselling the same batch
@@ -697,12 +693,21 @@ router.post("/:id/post", async (req, res) => {
     res.status(400).json({ error: "This branch has no default warehouse configured." });
     return;
   }
+
+  // Pre-fetch item metadata in bulk — avoids N+1 in the transaction and carries isControlled
+  const postItemIds = [...new Set(invoice.items.map(l => l.itemId))];
+  const postItemMetas = await prisma.item.findMany({
+    where: { id: { in: postItemIds } },
+    select: { id: true, isInventoryItem: true, isControlled: true, name: true },
+  });
+  const postItemMetaMap = Object.fromEntries(postItemMetas.map(m => [m.id, m]));
+
   const now = new Date();
 
   await prisma.$transaction(async (tx) => {
     for (const line of invoice.items) {
       const baseQty = line.quantity * (line.uomFactor ?? 1);
-      const itemMeta = await tx.item.findUnique({ where: { id: line.itemId }, select: { isInventoryItem: true, name: true } });
+      const itemMeta = postItemMetaMap[line.itemId];
       if (itemMeta?.isInventoryItem !== false) {
         const stock = await tx.stockBatch.aggregate({
           where: { itemId: line.itemId, quantity: { gt: 0 }, warehouseId: wh.id, OR: [{ expiryDate: null }, { expiryDate: { gt: now } }] },
@@ -720,10 +725,8 @@ router.post("/:id/post", async (req, res) => {
         orderBy: { expiryDate: "asc" },
       });
       // D: Honour manual batch selection — move requested batch to the front
-      if (line.batchNo) {
-        batches.sort((a, b) => (a.batchNo === line.batchNo ? -1 : b.batchNo === line.batchNo ? 1 : 0));
-      }
-      for (const batch of batches) {
+      const sortedBatches = honourManualBatch(batches, line.batchNo);
+      for (const batch of sortedBatches) {
         if (remaining <= 0) break;
         const take = Math.min(batch.quantity, remaining);
         // B: Atomic conditional decrement — prevents concurrent stock overselling
@@ -758,6 +761,26 @@ router.post("/:id/post", async (req, res) => {
         data: { type: "SALE", itemId: line.itemId, warehouseId: wh.id, quantity: -baseQty, reference: invoice.invoiceNo, userId },
       });
     }
+    // H: Controlled drug audit log — same rule as immediate POST; draft post cannot bypass it
+    for (const line of invoice.items.filter(l => postItemMetaMap[l.itemId]?.isControlled)) {
+      await tx.controlledDrugLog.create({
+        data: {
+          invoiceId: invoice.id,
+          itemId: line.itemId,
+          patientId: invoice.patientId ?? null,
+          prescriptionNo: invoice.prescriptionNo ?? invoice.prescriptionId ?? "N/A",
+          quantity: line.quantity,
+          pharmacistId: userId ?? null,
+          branchId: invoice.branchId,
+        },
+      });
+    }
+    // I: eTIMS compliance outbox — same rule as immediate POST
+    await tx.etrSubmission.upsert({
+      where:  { invoiceId: invoice.id },
+      create: { invoiceId: invoice.id, status: "PENDING" },
+      update: { status: "PENDING", errorMsg: null },
+    });
     await tx.invoice.update({ where: { id: invoice.id }, data: { status: "POSTED" } });
   });
 
