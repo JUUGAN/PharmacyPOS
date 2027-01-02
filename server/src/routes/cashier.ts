@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import prisma from "../lib/prisma";
 import { logAudit } from "../lib/audit";
 import { toN } from "../lib/decimal";
@@ -55,27 +56,34 @@ router.post("/shifts/open", async (req, res) => {
   }).parse(req.body);
   const userId = (req as any).user?.userId;
 
-  if (data.tillId) {
-    // Till-aware: one open shift per till
-    const existing = await prisma.cashierShift.findFirst({ where: { tillId: data.tillId, status: "OPEN" } });
-    if (existing) {
-      res.status(400).json({ error: "This till already has an open shift. Close it before opening a new one." });
+  // Perform the check+create inside a transaction so the DB partial unique index
+  // (migration 20270102000001) provides the final race-free guard.
+  try {
+    const shift = await prisma.$transaction(async (tx) => {
+      if (data.tillId) {
+        const existing = await tx.cashierShift.findFirst({ where: { tillId: data.tillId, status: "OPEN" } });
+        if (existing) throw Object.assign(new Error("This till already has an open shift. Close it before opening a new one."), { status: 400 });
+      } else {
+        const existing = await tx.cashierShift.findFirst({ where: { branchId: data.branchId, tillId: null, status: "OPEN" } });
+        if (existing) throw Object.assign(new Error("A shift is already open for this branch. Assign a till to allow multiple simultaneous shifts."), { status: 400 });
+      }
+      return tx.cashierShift.create({
+        data: { ...data, openedById: userId, status: "OPEN" },
+        include: { branch: { select: { name: true } }, till: { select: { name: true, code: true } } },
+      });
+    });
+    res.status(201).json(shift);
+  } catch (err: any) {
+    // DB unique constraint fires on concurrent open — same message as the application check
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      res.status(400).json({ error: data.tillId
+        ? "This till already has an open shift. Close it before opening a new one."
+        : "A shift is already open for this branch. Assign a till to allow multiple simultaneous shifts." });
       return;
     }
-  } else {
-    // Legacy: one open shift per branch (no till assigned)
-    const existing = await prisma.cashierShift.findFirst({ where: { branchId: data.branchId, tillId: null, status: "OPEN" } });
-    if (existing) {
-      res.status(400).json({ error: "A shift is already open for this branch. Assign a till to allow multiple simultaneous shifts." });
-      return;
-    }
+    if (err?.status === 400) { res.status(400).json({ error: err.message }); return; }
+    throw err;
   }
-
-  const shift = await prisma.cashierShift.create({
-    data: { ...data, openedById: userId, status: "OPEN" },
-    include: { branch: { select: { name: true } }, till: { select: { name: true, code: true } } },
-  });
-  res.status(201).json(shift);
 });
 
 // Close shift — calculates and stores an immutable reconciliation snapshot
@@ -112,19 +120,24 @@ router.put("/shifts/:id/close", async (req, res) => {
     entryCount: entries.length,
   };
 
-  const updated = await prisma.cashierShift.update({
-    where: { id: req.params.id },
-    data: {
-      status: "CLOSED",
-      closingBalance,
-      closedAt: new Date(),
-      closedById: userId,
-      reconciliationData,
-      ...(notes ? { notes } : {}),
-    },
+  // Write the audit log inside the same transaction so it is never lost if the
+  // caller disconnects after the update but before the fire-and-forget completes.
+  const updated = await prisma.$transaction(async (tx) => {
+    const closed = await tx.cashierShift.update({
+      where: { id: req.params.id },
+      data: {
+        status: "CLOSED",
+        closingBalance,
+        closedAt: new Date(),
+        closedById: userId,
+        reconciliationData,
+        ...(notes ? { notes } : {}),
+      },
+    });
+    await logAudit(userId, "CLOSE_SHIFT", "CashierShift", req.params.id,
+      { closingBalance, variance, payIn, payOut, branchId: shift.branchId }, shift.branchId, tx as any);
+    return closed;
   });
-  void logAudit(userId, "CLOSE_SHIFT", "CashierShift", req.params.id,
-    { closingBalance, variance, payIn, payOut, branchId: shift.branchId }, shift.branchId);
   res.json(updated);
 });
 
@@ -181,9 +194,13 @@ router.post("/entries/:id/reverse", async (req, res) => {
 // Get open invoices (POSTED + UNPAID/PARTIAL) for cashier
 router.get("/open-invoices", async (req, res) => {
   const { dateFrom, dateTo } = req.query as Record<string, string>;
+  const user = (req as any).user;
+  const branchFilter = ["CASHIER", "PHARMACIST"].includes(user?.role) && user?.branchId
+    ? { branchId: user.branchId }
+    : {};
   const dateFilter = (dateFrom || dateTo) ? { date: { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) } } : {};
   const invoices = await prisma.invoice.findMany({
-    where: { status: "POSTED", paymentStatus: { in: ["UNPAID", "PARTIAL"] }, ...dateFilter },
+    where: { status: "POSTED", paymentStatus: { in: ["UNPAID", "PARTIAL"] }, ...branchFilter, ...dateFilter },
     orderBy: { date: "asc" },
     include: {
       customer: { select: { name: true, code: true } },

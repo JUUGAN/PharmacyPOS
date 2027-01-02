@@ -3,7 +3,7 @@ import { z } from "zod";
 import prisma from "../lib/prisma";
 import { logAudit } from "../lib/audit";
 import { requireRole } from "../middleware/authenticate";
-import { r2, calcTotals, computeWavg, honourManualBatch } from "../lib/invoiceCalc";
+import { r2, calcTotals, computeWavg } from "../lib/invoiceCalc";
 import { toN } from "../lib/decimal";
 
 const router = Router();
@@ -89,7 +89,9 @@ router.get("/", async (req, res) => {
 router.get("/payments", async (req, res) => {
   const { dateFrom, dateTo, method, search, page = "1", limit = "100" } = req.query as Record<string, string>;
   const skip = (parseInt(page) - 1) * parseInt(limit);
+  const branchScope = getBranchScope(req);
   const where: any = {};
+  if (branchScope.branchId) where.invoice = { branchId: branchScope.branchId };
   if (method) where.method = method;
   if (dateFrom || dateTo) where.date = { ...(dateFrom ? { gte: new Date(dateFrom + "T00:00:00") } : {}), ...(dateTo ? { lte: new Date(dateTo + "T23:59:59") } : {}) };
   if (search) where.OR = [{ paymentNo: { contains: search, mode: "insensitive" as const } }, { invoice: { invoiceNo: { contains: search, mode: "insensitive" as const } } }, { customer: { name: { contains: search, mode: "insensitive" as const } } }];
@@ -171,19 +173,20 @@ router.get("/reports/daily", async (req, res) => {
   const from = new Date((dateFrom ?? date ?? new Date().toISOString().slice(0, 10)) + "T00:00:00");
   const to   = new Date((dateTo   ?? date ?? new Date().toISOString().slice(0, 10)) + "T23:59:59");
   const dateFilter = { gte: from, lte: to };
+  const branchScope = getBranchScope(req);
   const [invoices, payments, topItems] = await Promise.all([
     prisma.invoice.aggregate({
-      where: { status: "POSTED", date: dateFilter },
+      where: { status: "POSTED", date: dateFilter, ...branchScope },
       _sum: { total: true, paid: true }, _count: { id: true },
     }),
     prisma.payment.groupBy({
       by: ["method"],
-      where: { date: dateFilter },
+      where: { date: dateFilter, ...(branchScope.branchId ? { invoice: { branchId: branchScope.branchId } } : {}) },
       _sum: { amount: true },
     }),
     prisma.invoiceItem.groupBy({
       by: ["itemId"],
-      where: { invoice: { status: "POSTED", date: dateFilter } },
+      where: { invoice: { status: "POSTED", date: dateFilter, ...branchScope } },
       _sum: { quantity: true, lineTotal: true },
       orderBy: { _sum: { lineTotal: "desc" } },
       take: 10,
@@ -211,6 +214,12 @@ router.get("/:id", async (req, res) => {
       creditMemos: { select: { id: true, invoiceNo: true, total: true, date: true, status: true } },
     },
   });
+  const userRole = (req as any).user?.role;
+  const userBranchId = (req as any).user?.branchId;
+  if (["CASHIER", "PHARMACIST"].includes(userRole) && userBranchId && invoice.branchId !== userBranchId) {
+    res.status(403).json({ error: "Access denied" });
+    return;
+  }
   // quotationId is a plain FK — fetch the quotation separately
   let quotation = null;
   if (invoice.quotationId) {
@@ -367,8 +376,11 @@ router.post("/", async (req, res) => {
           })),
         });
         // Record each payment as a cashier entry in the current open shift
+        // F: scope to the calling user's own shift so payments land on the right till
         const openShift = await tx.cashierShift.findFirst({
-          where: { status: "OPEN", branchId: data.branchId },
+          where: userId
+            ? { status: "OPEN", branchId: data.branchId, openedById: userId }
+            : { status: "OPEN", branchId: data.branchId },
           orderBy: { openedAt: "desc" },
         });
         if (openShift) {
@@ -424,8 +436,21 @@ router.post("/", async (req, res) => {
           },
           orderBy: { expiryDate: "asc" }, // FEFO
         });
-        // D: Honour manual batch selection — move requested batch to the front
-        const sortedBatches = honourManualBatch(batches, line.batchNo);
+        // D: Strict batch selection — when caller names a batch, it must exist and
+        //    have enough stock; no silent FEFO spill-over to other batches.
+        let sortedBatches: typeof batches;
+        if (line.batchNo) {
+          const requestedBatch = batches.find(b => b.batchNo === line.batchNo);
+          if (!requestedBatch) {
+            throw new Error(`Batch "${line.batchNo}" for "${itemMeta?.name ?? line.itemId}" not found in this warehouse or has no stock`);
+          }
+          if (requestedBatch.quantity < baseQty) {
+            throw new Error(`Batch "${line.batchNo}" for "${itemMeta?.name ?? line.itemId}" has insufficient stock (${requestedBatch.quantity} PCS available, ${baseQty} PCS required)`);
+          }
+          sortedBatches = [requestedBatch];
+        } else {
+          sortedBatches = batches; // FEFO: already ordered by expiryDate asc
+        }
         for (const batch of sortedBatches) {
           if (remaining <= 0) break;
           const take = Math.min(batch.quantity, remaining);
@@ -724,8 +749,20 @@ router.post("/:id/post", async (req, res) => {
         where: { itemId: line.itemId, quantity: { gt: 0 }, warehouseId: wh.id, OR: [{ expiryDate: null }, { expiryDate: { gt: now } }] },
         orderBy: { expiryDate: "asc" },
       });
-      // D: Honour manual batch selection — move requested batch to the front
-      const sortedBatches = honourManualBatch(batches, line.batchNo);
+      // D: Strict batch selection — same rule as POST /
+      let sortedBatches: typeof batches;
+      if (line.batchNo) {
+        const requestedBatch = batches.find(b => b.batchNo === line.batchNo);
+        if (!requestedBatch) {
+          throw new Error(`Batch "${line.batchNo}" for "${itemMeta?.name ?? line.itemId}" not found in this warehouse or has no stock`);
+        }
+        if (requestedBatch.quantity < baseQty) {
+          throw new Error(`Batch "${line.batchNo}" for "${itemMeta?.name ?? line.itemId}" has insufficient stock (${requestedBatch.quantity} PCS available, ${baseQty} PCS required)`);
+        }
+        sortedBatches = [requestedBatch];
+      } else {
+        sortedBatches = batches; // FEFO: already ordered by expiryDate asc
+      }
       for (const batch of sortedBatches) {
         if (remaining <= 0) break;
         const take = Math.min(batch.quantity, remaining);

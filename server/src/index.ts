@@ -17,8 +17,21 @@ const app = express();
 const PORT = parseInt(process.env.PORT || "3001");
 const isProd = process.env.NODE_ENV === "production";
 
-app.use(helmet({ contentSecurityPolicy: false }));
-app.use(cors({ origin: isProd ? false : true }));
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", "data:", "blob:"],
+      connectSrc: ["'self'", "https://etims-sbx.kra.go.ke", "https://etims-api.kra.go.ke"],
+    },
+  },
+}));
+const DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"];
+app.use(cors({
+  origin: isProd ? false : (origin, cb) => cb(null, !origin || DEV_ORIGINS.includes(origin)),
+}));
 app.use(express.json({ limit: "10mb" }));
 if (!isProd) app.use(morgan("dev"));
 

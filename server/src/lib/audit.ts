@@ -1,6 +1,8 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import prisma from "./prisma";
 
+// Accepts an optional transaction client so callers can write the audit log
+// atomically inside an existing transaction.
 export async function logAudit(
   userId: string | null | undefined,
   action: string,
@@ -8,9 +10,11 @@ export async function logAudit(
   entityId?: string,
   details?: Record<string, unknown>,
   branchId?: string | null,
+  db?: Omit<PrismaClient, "$connect" | "$disconnect" | "$on" | "$transaction" | "$use" | "$extends">,
 ): Promise<void> {
+  const client = (db ?? prisma) as PrismaClient;
   try {
-    await prisma.auditLog.create({
+    await client.auditLog.create({
       data: {
         userId: userId ?? null,
         action,

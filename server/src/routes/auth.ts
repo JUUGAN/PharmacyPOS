@@ -60,8 +60,8 @@ router.post("/users", authenticate, requireRole(...ADMIN_ROLES), async (req, res
     res.status(403).json({ error: "Insufficient permissions to create this role" });
     return;
   }
-  if (!password || password.length < 6) {
-    res.status(400).json({ error: "Password must be at least 6 characters" });
+  if (!password || password.length < 8) {
+    res.status(400).json({ error: "Password must be at least 8 characters" });
     return;
   }
   const hashed = await bcrypt.hash(password, 10);
@@ -73,8 +73,8 @@ router.post("/users", authenticate, requireRole(...ADMIN_ROLES), async (req, res
 
 router.put("/users/:id/password", authenticate, requireRole(...ADMIN_ROLES), async (req, res) => {
   const { password } = req.body;
-  if (!password || password.length < 6) {
-    res.status(400).json({ error: "Password must be at least 6 characters" });
+  if (!password || password.length < 8) {
+    res.status(400).json({ error: "Password must be at least 8 characters" });
     return;
   }
   const hashed = await bcrypt.hash(password, 10);
